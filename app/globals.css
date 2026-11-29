@@ -59,6 +59,21 @@ button:disabled {
   opacity: 0.55;
 }
 
+/* Disabled Bootstrap buttons: greyed-out and unmistakably inert, not a
+   faded blue that still reads as clickable. Overrides Bootstrap's
+   --bs-btn-disabled-* vars (which keep the variant colour) and the
+   generic 0.55 opacity above. Applies everywhere a .btn is disabled. */
+.btn:disabled,
+.btn.disabled {
+  --bs-btn-disabled-color: #667085;
+  --bs-btn-disabled-bg: #eaecf0;
+  --bs-btn-disabled-border-color: #d0d5dd;
+  --bs-btn-disabled-opacity: 1;
+  opacity: 1;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .app {
   max-width: 1280px;
   margin: 0 auto;
@@ -1073,6 +1088,18 @@ button:disabled {
 
 .docs-carousel-panel {
   outline: none;
+  /* Horizontal drags are ours (mouse/pen pointer handlers); vertical
+     scrolling stays with the browser. */
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+/* While a pointer drag is in progress, text selection is off so a drag
+   across a card advances the carousel instead of highlighting text. */
+.docs-carousel-panel.dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
 }
 
 .docs-carousel-panel:focus-visible {

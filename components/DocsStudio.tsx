@@ -615,6 +615,58 @@ export default function DocsStudio() {
     if (dx < 0) nextStep();
     else prevStep();
   }
+  // ---- Pointer drag (mouse / trackpad): same swipe, without touch ----
+  // Touch keeps its handlers above; pointer events also fire for touch,
+  // so these only track mouse/pen to avoid double-advancing. Drags that
+  // start on a button, link, input or other control are left alone so
+  // those controls keep working. Once a drag moves, selection is cleared
+  // and the panel gets .dragging (user-select: none) so dragging across
+  // a card advances the step instead of highlighting its text.
+  const dragRef = useRef<{ x: number; moved: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  function onStepPointerDown(e: React.PointerEvent) {
+    if (e.pointerType !== "mouse" && e.pointerType !== "pen") return;
+    if (
+      (e.target as HTMLElement).closest(
+        "button, a, input, textarea, select, summary, [contenteditable]",
+      )
+    )
+      return;
+    dragRef.current = { x: e.clientX, moved: false };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture is best-effort; moves still arrive while over the panel.
+    }
+  }
+  function onStepPointerMove(e: React.PointerEvent) {
+    const d = dragRef.current;
+    if (!d) return;
+    if (Math.abs(e.clientX - d.x) >= 8 && !d.moved) {
+      d.moved = true;
+      setDragging(true);
+      // Clear any selection the drag started before the threshold.
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // Selection API unavailable — .dragging still blocks new selection.
+      }
+    }
+  }
+  function endStepPointerDrag(e: React.PointerEvent) {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d) return;
+    setDragging(false);
+    const dx = e.clientX - d.x;
+    if (Math.abs(dx) < 50) return;
+    if (dx < 0) nextStep();
+    else prevStep();
+  }
+  function cancelStepPointerDrag() {
+    dragRef.current = null;
+    setDragging(false);
+  }
   function onStepKeyDown(e: React.KeyboardEvent) {
     if (e.key === "ArrowRight") {
       e.preventDefault();
@@ -806,12 +858,16 @@ export default function DocsStudio() {
           <h2 className="h5 mb-0">
             {STEP_LABELS[stepIdx]} — {stepIdx + 1} of {STEP_LABELS.length}
           </h2>
-          <span className="small text-muted">Swipe on mobile, or use Next →</span>
+          <span className="small text-muted">Drag or swipe, or use Next →</span>
         </div>
         <div
-          className="docs-carousel-panel mt-3"
+          className={`docs-carousel-panel mt-3${dragging ? " dragging" : ""}`}
           onTouchStart={onStepTouchStart}
           onTouchEnd={onStepTouchEnd}
+          onPointerDown={onStepPointerDown}
+          onPointerMove={onStepPointerMove}
+          onPointerUp={endStepPointerDrag}
+          onPointerCancel={cancelStepPointerDrag}
           tabIndex={0}
           onKeyDown={onStepKeyDown}
           aria-roledescription="carousel"

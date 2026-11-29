@@ -45,31 +45,32 @@ function ChatDiagram() {
   );
 }
 
-/** Small inline diagram: upload, preview the edit, download. */
+/** Small inline diagram: the four Docs studio steps, in order. */
 function DocsDiagram() {
   const steps = [
-    { x: 10, label: "Upload", sub: "PDF · DOCX · XLSX" },
-    { x: 130, label: "Preview", sub: "diff first" },
-    { x: 250, label: "Download", sub: "final file" },
+    { x: 5, label: "Upload", sub: "your file" },
+    { x: 97, label: "Edit", sub: "AI edits" },
+    { x: 189, label: "Changes", sub: "review diff" },
+    { x: 281, label: "Download", sub: "final file" },
   ];
   return (
     <svg
       className="hero-diagram"
       viewBox="0 0 360 96"
       role="img"
-      aria-label="Diagram: upload a document, preview the AI edit, then download the final file"
+      aria-label="Diagram: upload a document, edit it with AI, review the changes, then download the final file"
     >
       {steps.map((s, i) => (
         <g key={s.label}>
-          <rect x={s.x} y="20" width="100" height="56" rx="8" fill="#eff4ff" stroke="#175cd3" />
-          <text x={s.x + 50} y="44" textAnchor="middle" fill="#175cd3" fontSize="13" fontWeight="600">
+          <rect x={s.x} y="20" width="76" height="56" rx="8" fill="#eff4ff" stroke="#175cd3" />
+          <text x={s.x + 38} y="44" textAnchor="middle" fill="#175cd3" fontSize="12" fontWeight="600">
             {s.label}
           </text>
-          <text x={s.x + 50} y="62" textAnchor="middle" fill="#667085" fontSize="11">
+          <text x={s.x + 38} y="62" textAnchor="middle" fill="#667085" fontSize="10">
             {s.sub}
           </text>
           {i < steps.length - 1 && (
-            <text x={s.x + 108} y="52" textAnchor="middle" fill="#175cd3" fontSize="16" fontWeight="700">
+            <text x={s.x + 84} y="52" textAnchor="middle" fill="#175cd3" fontSize="14" fontWeight="700">
               →
             </text>
           )}
