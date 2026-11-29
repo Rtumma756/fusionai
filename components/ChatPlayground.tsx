@@ -221,10 +221,15 @@ export default function ChatPlayground() {
             </ul>
           )}
           <p className="sidebar-note">
-            Free-tier demo — limits apply and answers may be rate-limited.
-            Don&rsquo;t send sensitive data: free tiers may use prompts for
-            training.
+            Free-tier demo — don&rsquo;t send sensitive data.
           </p>
+          <details className="sidebar-more">
+            <summary>Learn more</summary>
+            <p>
+              Limits apply and answers may be rate-limited. Free tiers may
+              use prompts for training.
+            </p>
+          </details>
         </aside>
 
         <main className="main">
@@ -300,8 +305,8 @@ export default function ChatPlayground() {
             <section className="empty-state" aria-label="Try an example">
               <h2>Compare free AI models side by side</h2>
               <p>
-                Pick up to {MAX_MODELS_PER_PROMPT} models above, ask one
-                question, and watch their answers stream in below.
+                Pick up to {MAX_MODELS_PER_PROMPT} models, ask once, compare
+                the answers.
               </p>
               <p className="empty-state-label">Try an example:</p>
               <button

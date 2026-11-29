@@ -595,6 +595,39 @@ export default function DocsStudio() {
 
   const acceptedCount = changes.filter((c) => c.status === "accepted").length;
 
+  // ---- Steps carousel: one step at a time (CFA dashboard pattern) ----
+  // Steps: 0 Upload, 1 Edit, 2 Changes, 3 Download. Buttons, dots,
+  // touch swipe (mobile) and arrow keys (desktop) all move between them.
+  const STEP_LABELS = ["Upload", "Edit", "Changes", "Download"];
+  const [stepIdx, setStepIdx] = useState(0);
+  const stepTouchXRef = useRef<number | null>(null);
+  const nextStep = () =>
+    setStepIdx((i) => Math.min(i + 1, STEP_LABELS.length - 1));
+  const prevStep = () => setStepIdx((i) => Math.max(i - 1, 0));
+  function onStepTouchStart(e: React.TouchEvent) {
+    stepTouchXRef.current = e.touches[0].clientX;
+  }
+  function onStepTouchEnd(e: React.TouchEvent) {
+    if (stepTouchXRef.current === null) return;
+    const dx = e.changedTouches[0].clientX - stepTouchXRef.current;
+    stepTouchXRef.current = null;
+    if (Math.abs(dx) < 50) return;
+    if (dx < 0) nextStep();
+    else prevStep();
+  }
+  function onStepKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      nextStep();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      prevStep();
+    }
+  }
+  function goToUploadStep() {
+    setStepIdx(0);
+  }
+
   return (
     <div data-bs-theme={isDark ? "dark" : "light"} className="docs-studio">
       {/* Header: title + token meter + doc actions */}
@@ -615,28 +648,32 @@ export default function DocsStudio() {
         </div>
       </div>
 
-      <div className="alert alert-info docs-limits" role="note">
-        <strong>How tokens stay low:</strong> your file is read in this
-        browser — nothing is uploaded to any server. Only the section you
-        edit is sent to the AI (max ~4,000 tokens per edit), the preview is
-        drawn locally, and the final file is built in your browser. A 50-page
-        document costs roughly the same as a 1-page edit. Edits run through
-        a cascade, cheapest first: a cached edit (0 tokens), then on-device
-        in your browser (Chrome Gemini Nano when available, or a small
-        downloaded model if you enable it below, 0 tokens), then your own
-        key if you saved one, then the FusionAI
-        server (Gemini Gemma rotation → Groq → Requesty → NVIDIA NIM →
-        Cloudflare Workers AI → OpenRouter :free → SambaNova → Cohere
-        trial). Each change shows which layer served it.{" "}
-        <strong>Limits:</strong> PDF, DOCX, or XLSX, max 25 MB. Export is a
-        clean text rebuild — headers, footers, images, and complex DOCX
-        tables are simplified in this first version. Your original file is
-        never modified. Your work is auto-saved in this browser, so you can
-        close the tab and pick up where you left off. Scanned PDFs with no
-        text layer fall back to an optional Adobe service (off unless the
-        owner adds keys); DOCX/XLSX files the browser cannot read fall back
-        to an optional Gotenberg conversion (also off unless configured).
-      </div>
+      <p className="docs-disclaimer">
+        Only the section you edit is sent to the AI — preview before
+        anything changes.
+      </p>
+      <details className="docs-how">
+        <summary>How tokens stay low — Learn more</summary>
+        <div className="docs-flow" aria-label="Edit cascade, cheapest first">
+          <span className="docs-flow-chip">Cached · 0 tokens</span>
+          <span className="docs-flow-arrow" aria-hidden="true">→</span>
+          <span className="docs-flow-chip">On-device · 0 tokens</span>
+          <span className="docs-flow-arrow" aria-hidden="true">→</span>
+          <span className="docs-flow-chip">Your key</span>
+          <span className="docs-flow-arrow" aria-hidden="true">→</span>
+          <span className="docs-flow-chip">FusionAI server</span>
+        </div>
+        <ul className="docs-how-list">
+          <li>Your file is read in this browser — nothing is uploaded.</li>
+          <li>Only the edited section is sent (max ~4,000 tokens per edit).</li>
+          <li>A 50-page document costs about the same as a 1-page edit.</li>
+          <li>Preview is drawn locally; the final file is built in your browser.</li>
+          <li>Export is a clean rebuild — headers, footers, images and complex tables are simplified.</li>
+          <li>Your original file is never modified. Work auto-saves in this browser.</li>
+          <li>PDF, DOCX or XLSX · max 25 MB.</li>
+          <li>Scanned PDFs / unreadable files: optional Adobe / Gotenberg fallbacks (off unless configured).</li>
+        </ul>
+      </details>
 
       {error && (
         <div className="alert alert-danger" role="alert">
@@ -644,116 +681,144 @@ export default function DocsStudio() {
         </div>
       )}
 
-      {/* Optional BYOK — visitor's own free key, browser only */}
-      <section
-        aria-label="Your own API key (optional)"
-        className="docs-step docs-byok"
-      >
-        <button
-          type="button"
-          className="btn btn-link docs-byok-toggle"
-          onClick={() => setByokOpen((o) => !o)}
-          aria-expanded={byokOpen}
-        >
-          {byokOpen ? "▾" : "▸"} Use your own free API key (optional)
-          {hasAnyByokKey(byokKeys) ? " — key saved" : ""}
-        </button>
-        {byokOpen && (
-          <div className="docs-byok-body">
-            <p className="text-muted">
-              Optional. Paste a free key from Gemini, Groq, or OpenRouter and
-              edits run on your own free quota, straight from your browser to
-              the provider — the key never touches our server or the
-              owner&rsquo;s keys. Stored only in this browser. Use free-tier
-              keys only; never paste a paid key with billing attached.
-            </p>
-            {(["gemini", "groq", "openrouter"] as const).map((id) => (
-              <div className="mb-2" key={id}>
-                <label htmlFor={`byok-${id}`} className="form-label">
-                  {id === "gemini"
-                    ? "Gemini API key"
-                    : id === "groq"
-                      ? "Groq API key"
-                      : "OpenRouter API key"}
-                  {byokKeys[id] ? " — saved" : ""}
-                </label>
-                <input
-                  id={`byok-${id}`}
-                  type="password"
-                  className="form-control"
-                  autoComplete="off"
-                  placeholder={
-                    byokKeys[id]
-                      ? "•••••••• (saved — paste a new key to replace it)"
-                      : "Paste your free key here"
-                  }
-                  value={byokDraft[id] ?? ""}
-                  onChange={(e) =>
-                    setByokDraft((d) => ({ ...d, [id]: e.target.value }))
-                  }
-                />
+      {/* Advanced settings — BYOK + on-device, collapsed by default. */}
+      <details className="docs-settings">
+        <summary>
+          Advanced settings — your own key, on-device editing
+          {hasAnyByokKey(byokKeys) ? " · key saved" : ""}
+        </summary>
+        <div className="docs-settings-body">
+          {/* Optional BYOK — visitor's own free key, browser only */}
+          <section
+            aria-label="Your own API key (optional)"
+            className="docs-byok"
+          >
+            <button
+              type="button"
+              className="btn btn-link docs-byok-toggle"
+              onClick={() => setByokOpen((o) => !o)}
+              aria-expanded={byokOpen}
+            >
+              {byokOpen ? "▾" : "▸"} Use your own free API key (optional)
+              {hasAnyByokKey(byokKeys) ? " — key saved" : ""}
+            </button>
+            {byokOpen && (
+              <div className="docs-byok-body">
+                <p className="text-muted">
+                  Optional. Paste a free key from Gemini, Groq, or OpenRouter
+                  and edits run on your own free quota, straight from your
+                  browser to the provider — the key never touches our server
+                  or the owner&rsquo;s keys. Stored only in this browser. Use
+                  free-tier keys only; never paste a paid key with billing
+                  attached.
+                </p>
+                {(["gemini", "groq", "openrouter"] as const).map((id) => (
+                  <div className="mb-2" key={id}>
+                    <label htmlFor={`byok-${id}`} className="form-label">
+                      {id === "gemini"
+                        ? "Gemini API key"
+                        : id === "groq"
+                          ? "Groq API key"
+                          : "OpenRouter API key"}
+                      {byokKeys[id] ? " — saved" : ""}
+                    </label>
+                    <input
+                      id={`byok-${id}`}
+                      type="password"
+                      className="form-control"
+                      autoComplete="off"
+                      placeholder={
+                        byokKeys[id]
+                          ? "•••••••• (saved — paste a new key to replace it)"
+                          : "Paste your free key here"
+                      }
+                      value={byokDraft[id] ?? ""}
+                      onChange={(e) =>
+                        setByokDraft((d) => ({ ...d, [id]: e.target.value }))
+                      }
+                    />
+                  </div>
+                ))}
+                <div className="docs-actions">
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    onClick={saveByok}
+                  >
+                    Save key in this browser
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary btn-sm"
+                    onClick={clearByok}
+                    disabled={
+                      !hasAnyByokKey(byokKeys) && !hasAnyByokKey(byokDraft)
+                    }
+                  >
+                    Remove saved keys
+                  </button>
+                </div>
+                <p className="docs-hint">
+                  {hasAnyByokKey(byokKeys)
+                    ? "Edits now use your key (direct browser → provider). Without a key, edits use the FusionAI server instead."
+                    : "No key saved — edits use the FusionAI server and the owner’s free quota."}
+                </p>
               </div>
-            ))}
-            <div className="docs-actions">
-              <button
-                type="button"
-                className="btn btn-outline-primary btn-sm"
-                onClick={saveByok}
-              >
-                Save key in this browser
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline-secondary btn-sm"
-                onClick={clearByok}
-                disabled={
-                  !hasAnyByokKey(byokKeys) && !hasAnyByokKey(byokDraft)
+            )}
+          </section>
+
+          {/* On-device editing (WebLLM) — opt-in only: the first use downloads
+              a small model (~335 MB) once, so it never starts unasked. */}
+          <div className="form-check docs-ondevice">
+            <input
+              type="checkbox"
+              className="form-check-input"
+              id="docs-webllm"
+              checked={webLlmEnabled}
+              onChange={(e) => {
+                const on = e.target.checked;
+                setWebLlmEnabled(on);
+                try {
+                  window.localStorage.setItem(
+                    WEBLLM_OPT_IN_KEY,
+                    on ? "1" : "0",
+                  );
+                } catch {
+                  // Ignore.
                 }
-              >
-                Remove saved keys
-              </button>
-            </div>
+              }}
+            />
+            <label className="form-check-label" htmlFor="docs-webllm">
+              On-device editing (WebLLM)
+            </label>
             <p className="docs-hint">
-              {hasAnyByokKey(byokKeys)
-                ? "Edits now use your key (direct browser → provider). Without a key, edits use the FusionAI server instead."
-                : "No key saved — edits use the FusionAI server and the owner’s free quota."}
+              Downloads a small model (~335 MB) once, then edits in your
+              browser. Chrome Gemini Nano, when available, is used
+              automatically.
             </p>
           </div>
-        )}
-      </section>
+        </div>
+      </details>
 
-      {/* On-device editing (WebLLM) — opt-in only: the first use downloads
-          a small model (~335 MB) once, so it never starts unasked. */}
-      <div className="form-check docs-ondevice">
-        <input
-          type="checkbox"
-          className="form-check-input"
-          id="docs-webllm"
-          checked={webLlmEnabled}
-          onChange={(e) => {
-            const on = e.target.checked;
-            setWebLlmEnabled(on);
-            try {
-              window.localStorage.setItem(
-                WEBLLM_OPT_IN_KEY,
-                on ? "1" : "0",
-              );
-            } catch {
-              // Ignore.
-            }
-          }}
-        />
-        <label className="form-check-label" htmlFor="docs-webllm">
-          On-device editing (WebLLM) — downloads a small model (~335 MB)
-          once, then edits short sections in your browser with no API calls.
-          Chrome Gemini Nano, when available, is used automatically without
-          this.
-        </label>
-      </div>
-
-      {/* Step 1 — Upload */}
-      <section aria-label="Upload a document" className="docs-step">
-        <h3>1 · Upload</h3>
+      {/* Steps carousel — one step at a time, no long scroll */}
+      <div className="card docs-carousel">
+        <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+          <h2 className="h5 mb-0">
+            {STEP_LABELS[stepIdx]} — {stepIdx + 1} of {STEP_LABELS.length}
+          </h2>
+          <span className="small text-muted">Swipe on mobile, or use Next →</span>
+        </div>
+        <div
+          className="docs-carousel-panel mt-3"
+          onTouchStart={onStepTouchStart}
+          onTouchEnd={onStepTouchEnd}
+          tabIndex={0}
+          onKeyDown={onStepKeyDown}
+          aria-roledescription="carousel"
+          aria-label={`Docs steps — step ${stepIdx + 1} of ${STEP_LABELS.length}: ${STEP_LABELS[stepIdx]}`}
+        >
+          {stepIdx === 0 && (
+            <section aria-label="Upload a document" className="docs-step">
         <div
           className={`docs-dropzone ${dragOver ? "drag-over" : ""}`}
           onDragOver={(e) => {
@@ -833,13 +898,11 @@ export default function DocsStudio() {
             New document
           </button>
         </div>
-      </section>
-
-      {doc && selectedSection && (
-        <>
-          {/* Step 2 — Edit */}
-          <section aria-label="Edit a section" className="docs-step">
-            <h3>2 · Edit — preview before anything changes</h3>
+            </section>
+          )}
+          {stepIdx === 1 && (
+            <section aria-label="Edit a section" className="docs-step">
+              {doc && selectedSection ? (
             <div className="row g-3">
               <div className="col-md-4">
                 <div className="list-group docs-sections" role="listbox" aria-label="Sections">
@@ -906,10 +969,23 @@ export default function DocsStudio() {
                 </p>
               </div>
             </div>
-          </section>
-
-          {/* Changes / preview */}
-          <section aria-label="Pending changes" className="docs-step">
+              ) : (
+                <div className="docs-step-guard">
+                  <p className="text-muted">Upload a document first.</p>
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    onClick={goToUploadStep}
+                  >
+                    Go to Upload
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+          {stepIdx === 2 && (
+            doc ? (
+            <section aria-label="Pending changes" className="docs-step">
             <h3>
               Changes{" "}
               {pendingChanges.length > 0 && (
@@ -1010,11 +1086,23 @@ export default function DocsStudio() {
                 ))}
               </div>
             )}
-          </section>
-
-          {/* Step 3 — Download */}
-          <section aria-label="Download the final file" className="docs-step">
-            <h3>3 · Approve &amp; download</h3>
+            </section>
+            ) : (
+              <div className="docs-step-guard">
+                <p className="text-muted">Upload a document first.</p>
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm"
+                  onClick={goToUploadStep}
+                >
+                  Go to Upload
+                </button>
+              </div>
+            )
+          )}
+          {stepIdx === 3 && (
+            doc ? (
+            <section aria-label="Download the final file" className="docs-step">
             <p className="text-muted">
               The download is built in your browser from the sections with
               your accepted changes applied. Rejected changes never reach the
@@ -1048,9 +1136,54 @@ export default function DocsStudio() {
                 </button>
               )}
             </div>
-          </section>
-        </>
-      )}
+            </section>
+            ) : (
+              <div className="docs-step-guard">
+                <p className="text-muted">Upload a document first.</p>
+                <button
+                  type="button"
+                  className="btn btn-outline-primary btn-sm"
+                  onClick={goToUploadStep}
+                >
+                  Go to Upload
+                </button>
+              </div>
+            )
+          )}
+        </div>
+        <div className="d-flex flex-wrap justify-content-between align-items-center mt-3 gap-2">
+          <button
+            type="button"
+            className="btn btn-outline-primary"
+            onClick={prevStep}
+            disabled={stepIdx === 0}
+            aria-label="Previous step"
+          >
+            ← Previous
+          </button>
+          <div className="d-flex gap-1 align-items-center" role="tablist" aria-label="Choose step">
+            {STEP_LABELS.map((label, i) => (
+              <button
+                key={label}
+                type="button"
+                className={`docs-dot ${i === stepIdx ? "active" : ""}`}
+                onClick={() => setStepIdx(i)}
+                aria-label={`${label} — ${i + 1} of ${STEP_LABELS.length}`}
+                aria-current={i === stepIdx ? "true" : undefined}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={nextStep}
+            disabled={stepIdx >= STEP_LABELS.length - 1}
+            aria-label="Next step"
+          >
+            Next →
+          </button>
+        </div>
+      </div>
 
       {/* Toasts */}
       <div className="docs-toasts" aria-live="polite">
