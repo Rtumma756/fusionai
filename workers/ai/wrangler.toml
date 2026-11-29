@@ -1,0 +1,14 @@
+# FusionAI Docs — Cloudflare Workers AI edit endpoint
+# Deploy with: npx wrangler deploy   (from this directory)
+# Requires a free Cloudflare account (no card). The Worker holds no API
+# key — the Workers AI binding is account-level.
+name = "fusionai-docs-ai"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+
+[ai]
+binding = "AI"
+
+# Optional: restrict browser calls to your Vercel domain.
+# [vars]
+# ALLOWED_ORIGIN = "https://ai-fiesta-prototype.vercel.app"

@@ -1,0 +1,22 @@
+# Gotenberg on Render Free — last-resort conversion for FusionAI Docs
+# Deploy: Render Dashboard → New → Blueprint → connect this repo.
+# Render reads this file and creates the service. Do NOT deploy without
+# setting the Basic-auth credentials (generated below) — never expose
+# Gotenberg publicly without auth.
+services:
+  - type: web
+    name: fusionai-gotenberg
+    env: docker
+    image:
+      url: gotenberg/gotenberg:9
+    plan: free
+    # Render Free: 512 MB RAM, 0.1 CPU, spins down after 15 min idle
+    # (~60 s cold start on the next conversion). Good for occasional
+    # conversions; bad for latency-sensitive flows.
+    envVars:
+      - key: GOTENBERG_API_ENABLE_BASIC_AUTH
+        value: "true"
+      - key: GOTENBERG_API_BASIC_AUTH_USERNAME
+        value: fusionai
+      - key: GOTENBERG_API_BASIC_AUTH_PASSWORD
+        generateValue: true

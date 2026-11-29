@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
+import "bootstrap/dist/css/bootstrap.min.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FusionAI — Free Multi-Model Chat",
+  title: "FusionAI — Free AI Chat & Document Studio",
   description:
-    "Ask once, compare answers from free-tier AI models side by side.",
+    "Compare free-tier AI models side by side, or edit documents with a preview-first, token-saving workflow.",
 };
 
 export default function RootLayout({
