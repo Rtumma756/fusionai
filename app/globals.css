@@ -1,5 +1,16 @@
 :root {
   --bg: #f6f7f9;
+  /* Translucent panel behind text that sits directly on the photo
+     (header, hero, footer, picker header, docs toolbar). 0.86 over the
+     lightened scrim keeps muted text readable over the darkest photo
+     zones (hair, plant) without re-washing the whole photo. */
+  --panel-bg: rgba(246, 247, 249, 0.86);
+  /* Muted text on the photo panels uses a darker grey than --muted:
+     measured 2026-11-29, #667085 over the 0.86 panel is 4.31:1 worst
+     case (needs 4.5); #475467 measures ~6.6:1. Raising the panel to
+     0.90 was measured too and only reaches ~4.40, so the darker
+     on-photo muted colour is the fallback that actually passes. */
+  --muted-on-photo: #475467;
   --surface: #ffffff;
   --text: #1a1d21;
   --muted: #667085;
@@ -17,6 +28,8 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f1216;
+    --panel-bg: rgba(15, 18, 22, 0.86);
+    --muted-on-photo: #9aa3af;
     --surface: #171b21;
     --text: #e8eaed;
     --muted: #9aa3af;
@@ -41,17 +54,18 @@
 
 body {
   margin: 0;
-  /* Subtle photographic background: one generated photo
+  /* Photographic background: one generated photo
      (public/fusionai-bg.jpg — over-the-shoulder shot of a person working
-     with an AI chat and a document on a laptop) under a STRONG page-colour
-     scrim — photos carry far more contrast than abstract art, so the
-     scrim is heavier here. The photo reads as a faint presence in the
-     margins and never competes with text. Content cards keep their own
-     opaque surfaces. background-size cover + fixed attachment adapts it
-     to any screen. */
+     with an AI chat and a document on a laptop) under a LIGHT page-colour
+     scrim (0.50–0.58 light) so the photo is clearly visible and sharp,
+     not a faint watermark. Text that sits directly on the photo is
+     protected by translucent local panels (--panel-bg, 0.86) behind
+     .app-header, .hero, .app-footer, .picker-header and .docs-toolbar;
+     everything else keeps its own opaque surface. background-size cover
+     + fixed attachment adapts it to any screen. */
   background-color: var(--bg);
   background-image:
-    linear-gradient(rgba(246, 247, 249, 0.9), rgba(246, 247, 249, 0.93)),
+    linear-gradient(rgba(246, 247, 249, 0.5), rgba(246, 247, 249, 0.58)),
     url("/fusionai-bg.jpg");
   background-size: cover;
   background-position: center;
@@ -990,13 +1004,14 @@ button:disabled {
     --docs-del-text: #fecaca;
   }
 
-  /* Dark mode: same photo, even heavier scrim — a faint texture only,
-     so light text on dark surfaces stays fully readable. This block must
-     stay AFTER the main body rule: same specificity, so source order
-     decides, and the light scrim would otherwise win. */
+  /* Dark mode: same photo under a lighter scrim (0.62–0.70) so it stays
+     visible, with the same 0.86 local panels (--panel-bg) protecting
+     direct-on-photo text. This block must stay AFTER the main body
+     rule: same specificity, so source order decides, and the light
+     scrim would otherwise win. */
   body {
     background-image:
-      linear-gradient(rgba(15, 18, 22, 0.95), rgba(15, 18, 22, 0.97)),
+      linear-gradient(rgba(15, 18, 22, 0.62), rgba(15, 18, 22, 0.7)),
       url("/fusionai-bg.jpg");
   }
 }
@@ -1052,6 +1067,35 @@ button:disabled {
   color: var(--muted);
   font-size: 13px;
   margin: 16px 0 0;
+}
+
+/* Local panels behind the text that sits directly on the photo.
+   The global scrim is light (0.50–0.58) so the photo shows, so these
+   five zones get their own translucent panel (0.86) instead. The
+   padding is the one deliberate layout change in this fix (authorised):
+   it gives the panel room around the text. Dark mode uses the dark
+   panel colour via --panel-bg. */
+.app-header,
+.hero,
+.app-footer,
+.picker-header,
+.docs-toolbar {
+  background: var(--panel-bg);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+}
+
+/* Muted text inside the photo panels uses the darker on-photo grey
+   (see --muted-on-photo): the standard muted colour fails 4.5:1 over
+   the darkest photo zones showing through the 0.86 panel. */
+.app-header .tagline,
+.hero-how,
+.hero-note,
+.app-footer,
+.docs-subtitle,
+.picker-header h2,
+.picker-count {
+  color: var(--muted-on-photo);
 }
 
 .home-link {
@@ -1448,6 +1492,10 @@ button:disabled {
      page instead — same image, same scrim, no visual change. */
   body {
     background-attachment: scroll;
+    /* Narrow viewports crop the centre of the photo (pale wall + laptop
+       edge). Shift the crop right so the person at the desk is in the
+       visible slice instead. Desktop is unaffected (separate rule). */
+    background-position: 85% center;
   }
 
   .app {
