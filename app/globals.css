@@ -41,7 +41,22 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  /* Subtle photographic background: one generated photo
+     (public/fusionai-bg.jpg — over-the-shoulder shot of a person working
+     with an AI chat and a document on a laptop) under a STRONG page-colour
+     scrim — photos carry far more contrast than abstract art, so the
+     scrim is heavier here. The photo reads as a faint presence in the
+     margins and never competes with text. Content cards keep their own
+     opaque surfaces. background-size cover + fixed attachment adapts it
+     to any screen. */
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(rgba(246, 247, 249, 0.9), rgba(246, 247, 249, 0.93)),
+    url("/fusionai-bg.jpg");
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--text);
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
@@ -974,6 +989,16 @@ button:disabled {
     --docs-del-bg: #7f1d1d;
     --docs-del-text: #fecaca;
   }
+
+  /* Dark mode: same photo, even heavier scrim — a faint texture only,
+     so light text on dark surfaces stays fully readable. This block must
+     stay AFTER the main body rule: same specificity, so source order
+     decides, and the light scrim would otherwise win. */
+  body {
+    background-image:
+      linear-gradient(rgba(15, 18, 22, 0.95), rgba(15, 18, 22, 0.97)),
+      url("/fusionai-bg.jpg");
+  }
 }
 
 /* ---------- Landing hero ---------- */
@@ -1419,6 +1444,12 @@ button:disabled {
 /* ---------- Mobile-first ---------- */
 
 @media (max-width: 640px) {
+  /* Fixed backgrounds repaint badly on mobile browsers; scroll with the
+     page instead — same image, same scrim, no visual change. */
+  body {
+    background-attachment: scroll;
+  }
+
   .app {
     padding: 16px 12px;
   }

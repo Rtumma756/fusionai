@@ -6,6 +6,7 @@ export const metadata: Metadata = {
   title: "FusionAI — Free AI Chat & Document Studio",
   description:
     "Compare free-tier AI models side by side, or edit documents with a preview-first, token-saving workflow.",
+  icons: { icon: "/favicon.svg" },
 };
 
 export default function RootLayout({
