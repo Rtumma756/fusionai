@@ -160,7 +160,9 @@ export default function Home() {
       </header>
 
       {!started ? (
-        <main className="hero" aria-label="Welcome">
+        <>
+          <div className="photo-band" aria-hidden="true" />
+          <main className="hero" aria-label="Welcome">
           <p className="hero-line">
             {mode === "chat"
               ? "Ask once, compare answers from free AI models side by side."
@@ -181,7 +183,8 @@ export default function Home() {
           <p className="hero-note">
             Chat: compare free AI models. Docs: edit documents with AI.
           </p>
-        </main>
+          </main>
+        </>
       ) : (
         <>
           {mode === "chat" ? <ChatPlayground /> : <DocsStudio />}

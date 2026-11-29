@@ -1018,6 +1018,15 @@ button:disabled {
 
 /* ---------- Landing hero ---------- */
 
+/* Mobile-only photo band: a real element (not the body background) so
+   the photo is actually visible on phones, where the solid panels cover
+   the page background and iOS Safari renders page backgrounds
+   differently. Same existing image, no text on it, no scrim. Hidden on
+   desktop; shown only at the app's existing mobile breakpoint below. */
+.photo-band {
+  display: none;
+}
+
 .hero {
   max-width: 640px;
   margin: 48px auto 0;
@@ -1504,6 +1513,19 @@ button:disabled {
 
   .app-header h1 {
     font-size: 24px;
+  }
+
+  /* Mobile-only photo band: real element, same existing image, no text,
+     no scrim. 200px tall; crop favours the laptop screen + person. */
+  .photo-band {
+    display: block;
+    height: 200px;
+    margin-bottom: 16px;
+    border-radius: var(--radius);
+    background-image: url("/fusionai-bg.jpg");
+    background-size: cover;
+    background-position: center 40%;
+    background-repeat: no-repeat;
   }
 
   .mode-switcher button {
