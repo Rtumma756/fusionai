@@ -9,9 +9,10 @@ on End/panel close. HELP assistant only — answers from the app's own registry
 (models, fallback cascade, BYOK, upload cap, storage); general questions and
 document edits are redirected to Chat/Docs. English only, no language toggle.
 
-Playwright suite tests/genie.spec.ts: 11/11 green (token route, Talk-only panel,
-fallback honesty, ephemeral transcript, 390px, plus the models upgrade below).
-Real voice quality can only be confirmed on the user's own phone.
+Playwright suite tests/genie.spec.ts: 19/19 green (token route, Talk-only panel,
+fallback honesty, ephemeral transcript, 390px, models upgrade, plus the four
+optimizations below). Real voice quality can only be confirmed on the user's
+own phone.
 
 ## Upgrade (Dec 2, 2026 — user: "Do what works best"): Genie asks the models
 
@@ -25,6 +26,24 @@ panel redirects to Chat. Both voice paths use it (askModels tool in Live,
 routeQuestion in browser voice) with a "Checking the models…" state. If no
 model replies, Genie says so plainly. Talk-only, memory-only transcripts,
 free-tier note unchanged. Commit e081ae7.
+
+## Optimizations (Dec 2, 2026 — user: "Yes complete it"): all four done
+
+1. Document wired in: a question about the open document's content goes to
+   the models with a bounded excerpt (max 4,000 chars, loaded from IndexedDB
+   only when asked; the document itself stays in the browser). No document
+   open means an honest answer, not a model call. Commit below.
+2. Pre-filter: an obviously out-of-scope question is rejected with zero model
+   calls. Conservative — any FusionAI anchor forces the fan-out, and the
+   consolidator still judges ambiguous cases.
+3. Word-boundary keyword matching in routeQuestion: "pays attention" no
+   longer matches the "pay" limit keyword, "this" no longer matches the "hi"
+   greeting. Regression tests included.
+4. Fast path: when the fan-out answers agree nearly verbatim (token overlap
+   ≥ 0.8 on every pair), the longest answer is spoken as-is — the
+   consolidation call is skipped and the answer arrives one round-trip
+   sooner. One spoken answer still, disagreements still go through
+   consolidation.
 
 ## Original hold note (Nov 29, 2026 — superseded by the Dec 2 go-ahead)
 verdict "very bad" (language toggle doesn't switch anything; speech recognition

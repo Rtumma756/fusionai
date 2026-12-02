@@ -4,9 +4,11 @@ import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
 import {
   GENIE_ASK_MAX_QUESTION_CHARS,
+  answersAgree,
   buildConsolidationPrompt,
   buildFanoutPrompt,
   buildFanoutSystemPrompt,
+  isObviouslyOutOfScope,
   parseConsolidation,
   type FanoutAnswer,
 } from "@/lib/genie-ask";
@@ -20,15 +22,22 @@ import {
  * no new keys, no new services: the same free Gemini / Groq /
  * OpenRouter models, the same server-only env vars.
  *
- * Flow: fan out to the Chat models in parallel (unconfigured models
- * are skipped, failures are skipped) -> one consolidation call on
- * the first available model merges the answers into ONE short spoken
- * answer, noting briefly if the models disagree. The consolidator is
- * also the scope judge: a question outside FusionAI / its models /
- * the user's document returns outOfScope instead of an answer.
+ * Flow: pre-filter (obviously out-of-scope questions are rejected
+ * with no model call at all) -> fan out to the Chat models in
+ * parallel (unconfigured models are skipped, failures are skipped)
+ * -> fast path (when the models agree nearly verbatim, the longest
+ * answer is spoken as-is, no consolidation call) -> one
+ * consolidation call on the first available model merges the answers
+ * into ONE short spoken answer, noting briefly if the models
+ * disagree. The consolidator is also the scope judge: a question
+ * outside FusionAI / its models / the user's document returns
+ * outOfScope instead of an answer.
  *
- * Response: { answer, modelsUsed, disagreed, outOfScope }.
- * No model configured -> 503 { error: "not_configured" }.
+ * Response: { answer, modelsUsed, disagreed, outOfScope,
+ * prefiltered?, fastPath? }. `prefiltered` means the cheap
+ * pre-filter rejected the question before any model call;
+ * `fastPath` means the models agreed and the consolidation call
+ * was skipped. No model configured -> 503 { error: "not_configured" }.
  * Every configured model failed, or consolidation failed ->
  * 502 { error: "models_unavailable" }. No stack traces, no key
  * material, ever.
@@ -84,6 +93,19 @@ export async function POST(req: Request): Promise<NextResponse> {
       ? body.docExcerpt.trim().slice(0, 4000)
       : undefined;
 
+  // Cheap pre-filter: an obviously out-of-scope question costs zero
+  // model calls. Conservative — anything ambiguous fans out and lets
+  // the consolidator judge.
+  if (isObviouslyOutOfScope(question)) {
+    return NextResponse.json({
+      answer: "",
+      modelsUsed: [],
+      disagreed: false,
+      outOfScope: true,
+      prefiltered: true,
+    });
+  }
+
   // Fan-out: same Chat models as the playground, in parallel.
   const fanout = await Promise.allSettled(
     CHAT_MODELS.map(async (entry): Promise<FanoutAnswer | null> => {
@@ -136,6 +158,20 @@ export async function POST(req: Request): Promise<NextResponse> {
       { error: "models_unavailable" },
       { status: 502 },
     );
+  }
+
+  // Fast path: when the models agree nearly verbatim, the longest
+  // answer IS the spoken answer — no consolidation call, so the
+  // answer arrives one round-trip sooner.
+  const agreement = answersAgree(answers);
+  if (agreement.agree) {
+    return NextResponse.json({
+      answer: agreement.answer,
+      modelsUsed: answers.map((a) => a.label),
+      disagreed: false,
+      outOfScope: false,
+      fastPath: true,
+    });
   }
 
   // Consolidation: first available model merges into one spoken answer.

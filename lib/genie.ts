@@ -35,6 +35,8 @@ import {
 import { MAX_FILE_BYTES } from "./docs/limits";
 import { MAX_SECTION_CHARS } from "./docs/sectioning";
 import { ADOBE_MONTHLY_CAP } from "./docs/adobe-usage";
+import { loadWork } from "./docs/store";
+import type { DocModel } from "./docs/types";
 
 export interface GenieContext {
   /** Which half of the app the user is looking at right now. */
@@ -358,7 +360,7 @@ export function buildLiveSystemInstruction(snapshot: string): string {
     "You are Genie, the voice helper inside the FusionAI app. Reply in English only. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked.",
     "Use ONLY the numbers in the live snapshot below, and numbers returned by the getAppSnapshot tool. Never invent a limit, quota, price or model name. If something is not configured or you do not know it, say so plainly instead of guessing.",
     "You are a HELP assistant first. You explain how FusionAI works: the Chat playground (ask once, compare up to 3 free models side by side), Docs studio (upload, AI edit, review the diff, download), the models and their free-tier limits, the Docs fallback chain, BYOK keys, on-device editing, the upload limit, and where work is saved.",
-    "If the user asks a question that is NOT about how FusionAI works, but IS about FusionAI, its models, or their document, call the askModels tool with the user's question and speak back the single consolidated answer it returns. If the tool says the question was out of scope, or that the models could not be reached, say so briefly and point the user to Chat.",
+    "If the user asks a question that is NOT about how FusionAI works, but IS about FusionAI, its models, or their document, call the askModels tool with the user's question and speak back the single consolidated answer it returns. If the tool says the question was out of scope, or that the models could not be reached, say so briefly and point the user to Chat. If the tool says no document is open, say so briefly and point the user to Docs to upload one first.",
     "If the user asks a general question, asks you to write or draft anything, or asks you to edit a document, do NOT do it and do NOT call askModels — say briefly that Chat is for general questions and Docs is for document edits, and tell them which one to open.",
     `Live snapshot (data as stated inside it):\n${snapshot}`,
   ].join("\n\n");
@@ -415,23 +417,65 @@ export function executeAppSnapshot(
 /**
  * Route a spoken question. Help questions are answered instantly from
  * the knowledge base (no model call). Write/draft/edit requests are
- * redirected to Chat/Docs. Everything else goes to the models — the
- * server consolidator judges scope and answers OUT_OF_SCOPE for
- * general questions, which the caller turns into the redirect.
+ * redirected to Chat/Docs. Questions about the CONTENT of the user's
+ * open document go to the models with the document excerpt.
+ * Everything else goes to the models — the server consolidator
+ * judges scope and answers OUT_OF_SCOPE for general questions, which
+ * the caller turns into the redirect.
  */
 export type RoutedQuestion =
   | { type: "answer"; text: string }
   | { type: "redirect"; text: string }
   | { type: "models"; question: string };
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Word-boundary keyword match. Substring matching misrouted on
+ * accidents ("pays attention" matched the "pay" limit keyword, "this"
+ * matched the "hi" greeting) — a keyword only counts when it appears
+ * as its own word or phrase.
+ */
+function matchesKeyword(lower: string, kw: string): boolean {
+  return new RegExp(`\\b${escapeRegExp(kw)}\\b`).test(lower);
+}
+
+/** A reference to the user's own document ("my document", "this doc"). */
+const DOC_REF = /\b(my|this|the) (document|doc|file)\b/;
+/** Storage/meta phrasing about the document — NOT a content question. */
+const DOC_META =
+  /\b(where is|where are|saved|stored|storage|upload|download|delete|how big|file size|file type|how do i (upload|save|edit))\b/;
+/** Content-seeking phrasing: what the document SAYS, not where it lives. */
+const DOC_CONTENT =
+  /\b(say|says|mention\w*|about|what|who|when|how much|how many|summar\w*|find|list|does it|is there|explain|mean\w*|contain\w*|cover\w*)\b/;
+
+/**
+ * True when the question asks about the CONTENT of the user's open
+ * document ("what does my document say about refunds",
+ * "summarize my document") as opposed to where or how it is stored
+ * ("where is my document saved", "how big is my document").
+ */
+export function isDocContentQuestion(text: string): boolean {
+  const lower = text.toLowerCase();
+  return DOC_REF.test(lower) && DOC_CONTENT.test(lower) && !DOC_META.test(lower);
+}
+
 export function routeQuestion(text: string, ctx: GenieContext): RoutedQuestion {
   const lower = text.toLowerCase();
+  // Document-content questions go to the models with the excerpt —
+  // before the intent loop, so "my document" never lands on the
+  // storage answer and "summarize my document" never redirects.
+  if (isDocContentQuestion(text)) {
+    return { type: "models", question: text };
+  }
   let best: Intent | null = null;
   let bestHits = 0;
   for (const intent of INTENTS) {
     let hits = 0;
     for (const kw of intent.keywords) {
-      if (kw && lower.includes(kw)) hits++;
+      if (kw && matchesKeyword(lower, kw)) hits++;
     }
     if (hits > bestHits) {
       bestHits = hits;
@@ -457,24 +501,63 @@ export function answerQuestion(text: string, ctx: GenieContext): string {
   return routed.type === "models" ? REDIRECT_TEXT : routed.text;
 }
 
+/** Max excerpt characters sent to the models (the route caps at the same size). */
+export const GENIE_DOC_EXCERPT_CHARS = 4000;
+
+/** What Genie says when a document-content question has no document open. */
+export const NO_DOC_TEXT =
+  "You don't have a document open right now — upload one in Docs first, then ask me about it.";
+
+/** Build a bounded excerpt of the open document: name + section text. */
+export function buildDocExcerpt(doc: DocModel): string {
+  const body = doc.sections.map((s) => `${s.title}\n${s.text}`).join("\n\n");
+  return [`Document: ${doc.name}`, body]
+    .join("\n\n")
+    .slice(0, GENIE_DOC_EXCERPT_CHARS);
+}
+
+/**
+ * Load the open document's excerpt from IndexedDB (browser only).
+ * Returns undefined when no document is open or loading fails — the
+ * caller then answers honestly instead of burning model calls.
+ * Only the excerpt travels to the server; the document itself stays
+ * in this browser.
+ */
+export async function loadDocExcerpt(): Promise<string | undefined> {
+  try {
+    const saved = await loadWork();
+    if (!saved?.doc?.sections?.length) return undefined;
+    const excerpt = buildDocExcerpt(saved.doc).trim();
+    return excerpt ? excerpt : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** One consolidated answer from POST /api/genie-ask. */
 export interface ModelAnswer {
   answer: string;
   modelsUsed: string[];
   disagreed: boolean;
   outOfScope: boolean;
+  /** True when the cheap pre-filter rejected the question with no model call. */
+  prefiltered?: boolean;
+  /** True when the models agreed and the consolidation call was skipped. */
+  fastPath?: boolean;
 }
 
 export type ModelAnswerError = "no-models" | "unavailable";
 
 /**
  * Ask the FusionAI models via the server fan-out route. Keys stay on
- * the server; the browser only sends the question and receives one
- * consolidated answer. Never throws — failures come back as an error
- * kind the caller reports honestly.
+ * the server; the browser only sends the question (and, for a
+ * document-content question, a bounded excerpt of the open document)
+ * and receives one consolidated answer. Never throws — failures come
+ * back as an error kind the caller reports honestly.
  */
 export async function fetchModelAnswer(
   question: string,
+  docExcerpt?: string,
 ): Promise<
   | { ok: true; result: ModelAnswer }
   | { ok: false; error: ModelAnswerError }
@@ -483,7 +566,9 @@ export async function fetchModelAnswer(
     const res = await fetch("/api/genie-ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify(
+        docExcerpt ? { question, docExcerpt } : { question },
+      ),
     });
     if (res.status === 503) return { ok: false, error: "no-models" };
     if (!res.ok) return { ok: false, error: "unavailable" };
@@ -500,6 +585,8 @@ export async function fetchModelAnswer(
           : [],
         disagreed: Boolean(data.disagreed),
         outOfScope: data.outOfScope,
+        prefiltered: Boolean(data.prefiltered),
+        fastPath: Boolean(data.fastPath),
       },
     };
   } catch {

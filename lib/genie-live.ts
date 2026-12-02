@@ -711,7 +711,7 @@ export const APP_SNAPSHOT_TOOL: FunctionDeclaration = {
 export const ASK_MODELS_TOOL: FunctionDeclaration = {
   name: "askModels",
   description:
-    "Ask the FusionAI Chat models a question the help snapshot cannot answer — about FusionAI itself, its models, or the user's document. It checks the free Gemini, Groq and OpenRouter models and returns ONE consolidated spoken answer, noting briefly if the models disagree. Call it only for such questions — never for general questions, writing or drafting, or document edits.",
+    "Ask the FusionAI Chat models a question the help snapshot cannot answer — about FusionAI itself, its models, or the user's document. It checks the free Gemini, Groq and OpenRouter models and returns ONE consolidated spoken answer, noting briefly if the models disagree. For a question about the user's document it also reads the open document (a short excerpt, loaded by the app) and answers from it. If no document is open, it returns an error saying so — then say that plainly and point the user to Docs. Call it only for such questions — never for general questions, writing or drafting, or document edits.",
   parametersJsonSchema: {
     type: "object",
     properties: {

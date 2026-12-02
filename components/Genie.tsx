@@ -21,9 +21,11 @@
  * tools. Genie is a HELP assistant first — it explains how FusionAI
  * works, and for questions outside the help content it asks the Chat
  * models underneath (POST /api/genie-ask) and speaks back ONE
- * consolidated answer. It never answers general questions, never writes
- * content, never edits a document. One big "End" button stops
- * everything.
+ * consolidated answer. For a question about the open document, the
+ * excerpt is loaded from IndexedDB and sent with the question — only
+ * the excerpt travels, the document itself stays in the browser. It
+ * never answers general questions, never writes content, never edits
+ * a document. One big "End" button stops everything.
  *
  * STANDING RULE — Talk conversations are EPHEMERAL. Different people
  * may use Talk (the user may share an app link with different people),
@@ -44,6 +46,9 @@ import {
   executeAppSnapshot,
   fetchModelAnswer,
   FREE_TIER_NOTE,
+  isDocContentQuestion,
+  loadDocExcerpt,
+  NO_DOC_TEXT,
   REDIRECT_TEXT,
   routeQuestion,
   type GenieContext,
@@ -133,6 +138,10 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speakStopRef = useRef<(() => void) | null>(null);
   const talkPhaseRef = useRef<TalkPhase>("idle");
+  // Open-document excerpt, loaded lazily once per Talk session and
+  // only when a document-content question needs it.
+  const docExcerptRef = useRef<string | undefined>(undefined);
+  const docExcerptLoadedRef = useRef(false);
 
   const nextId = useCallback(() => {
     idRef.current += 1;
@@ -148,6 +157,15 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     }
     return { mode, byokConfigured: byok };
   }, [mode]);
+
+  /** Lazily load the open document's excerpt (once per Talk session)
+   * — only when a document-content question actually needs it. */
+  const getDocExcerpt = useCallback(async (): Promise<string | undefined> => {
+    if (docExcerptLoadedRef.current) return docExcerptRef.current;
+    docExcerptLoadedRef.current = true;
+    docExcerptRef.current = await loadDocExcerpt();
+    return docExcerptRef.current;
+  }, []);
 
   const stopSpeaking = useCallback(() => {
     if (speakStopRef.current) {
@@ -277,6 +295,8 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
       setBrowserHeard("");
       recHeardRef.current = "";
       recSpeechStartedRef.current = false;
+      docExcerptRef.current = undefined;
+      docExcerptLoadedRef.current = false;
       setLiveState("ended");
       setVoicePath("idle");
       setTalkPhase("ended");
@@ -373,16 +393,27 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
         answerAndSpeak(routed.text);
         return;
       }
-      // Models path: stop listening, show the wait honestly, then
-      // speak the single consolidated answer.
+      // Models path: stop listening, then — for a document-content
+      // question — load the open document's excerpt first. No
+      // document open means an honest answer, not a model call.
+      // Then show the wait honestly and speak the single
+      // consolidated answer.
       recSpeakingRef.current = true;
       try {
         rec.stop();
       } catch {
         /* ignore */
       }
-      setTalkNote("Checking the models…");
-      void fetchModelAnswer(routed.question).then((res) => {
+      void (async () => {
+        const isDocQ = isDocContentQuestion(routed.question);
+        const excerpt = isDocQ ? await getDocExcerpt() : undefined;
+        if (!recActiveRef.current) return;
+        if (isDocQ && !excerpt) {
+          answerAndSpeak(NO_DOC_TEXT);
+          return;
+        }
+        setTalkNote("Checking the models…");
+        const res = await fetchModelAnswer(routed.question, excerpt);
         if (!recActiveRef.current) return;
         setTalkNote(null);
         if (!res.ok) {
@@ -398,7 +429,7 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
           return;
         }
         answerAndSpeak(res.result.answer);
-      });
+      })();
     };
 
     rec.onresult = (e) => {
@@ -458,7 +489,7 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
       talkPhaseRef.current = "ended";
       setVoicePath("idle");
     }
-  }, [endTalk, getCtx, nextId, speakText]);
+  }, [endTalk, getCtx, getDocExcerpt, nextId, speakText]);
 
   /* ---- Talk: Gemini Live first ---- */
   const startLiveTalk = useCallback(async () => {
@@ -490,9 +521,15 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
         if (name === "askModels") {
           const question = typeof args.question === "string" ? args.question : "";
           if (!question.trim()) return { error: "no question given" };
+          // Document-content questions carry the open document's
+          // excerpt; no document open is an honest error, not a
+          // model call.
+          const isDocQ = isDocContentQuestion(question);
+          const excerpt = isDocQ ? await getDocExcerpt() : undefined;
+          if (isDocQ && !excerpt) return { error: "no-document-open" };
           setTalkNote("Checking the models…");
           try {
-            const res = await fetchModelAnswer(question);
+            const res = await fetchModelAnswer(question, excerpt);
             if (liveRef.current) setTalkNote(null);
             if (!res.ok) {
               return {
@@ -559,7 +596,7 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     setTalkPhase("live");
     talkPhaseRef.current = "live";
     await session.start();
-  }, [endTalk, getCtx, nextId, startBrowserTalk]);
+  }, [endTalk, getCtx, getDocExcerpt, nextId, startBrowserTalk]);
 
   const startTalk = useCallback(async () => {
     // Every Talk session starts fresh — no prior conversation loaded.
@@ -677,9 +714,10 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
               <p className={styles.talkHint}>
                 Talk is a live voice call with Genie. Ask how to use
                 FusionAI — Chat, Docs, models, BYOK, limits — or ask
-                about the models themselves, and Genie will check them
-                and speak back one answer. Talk conversations are never
-                saved: when the call ends, the transcript is discarded.
+                about the models themselves or your open document, and
+                Genie will check them and speak back one answer. Talk
+                conversations are never saved: when the call ends, the
+                transcript is discarded.
               </p>
             )}
             {talkMsgs.map((m) => (
