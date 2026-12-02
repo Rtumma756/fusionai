@@ -12,6 +12,66 @@
  * only be confirmed on the user's phone.
  */
 import { test, expect, type Page } from "@playwright/test";
+import { routeQuestion, REDIRECT_TEXT } from "../lib/genie";
+import {
+  parseConsolidation,
+  buildConsolidationPrompt,
+} from "../lib/genie-ask";
+
+const GENIE_CTX = { mode: "chat" as const, byokConfigured: false };
+
+test("routeQuestion: help stays instant, creation redirects, the rest goes to the models", () => {
+  expect(routeQuestion("how do I use chat", GENIE_CTX).type).toBe("answer");
+  expect(routeQuestion("what is the upload limit", GENIE_CTX).type).toBe("answer");
+  const redirect = routeQuestion("write me a poem", GENIE_CTX);
+  expect(redirect.type).toBe("redirect");
+  if (redirect.type === "redirect") expect(redirect.text).toBe(REDIRECT_TEXT);
+  expect(routeQuestion("what is a large language model", GENIE_CTX).type).toBe("models");
+  expect(routeQuestion("explain how a transformer works", GENIE_CTX).type).toBe(
+    "models",
+  );
+  // A question NAMING the app's models is still help: the knowledge
+  // base answers which models exist and their free-tier notes, with
+  // no model call at all.
+  expect(routeQuestion("how does Groq compare to Gemini", GENIE_CTX).type).toBe("answer");
+  // Scope is judged by the server consolidator, not the client router —
+  // even a general question is routed to the models, which answer
+  // OUT_OF_SCOPE and the panel redirects.
+  expect(routeQuestion("what's the weather in Toronto", GENIE_CTX).type).toBe("models");
+});
+
+test("parseConsolidation: scope sentinel, disagreement detection", () => {
+  expect(parseConsolidation("OUT_OF_SCOPE")).toEqual({
+    outOfScope: true,
+    answer: "",
+    disagreed: false,
+  });
+  const plain = parseConsolidation("A transformer is a model design.");
+  expect(plain.outOfScope).toBe(false);
+  expect(plain.answer).toBe("A transformer is a model design.");
+  expect(plain.disagreed).toBe(false);
+  const disagree = parseConsolidation(
+    "The models disagree on the exact number, but all three say it is free.",
+  );
+  expect(disagree.outOfScope).toBe(false);
+  expect(disagree.disagreed).toBe(true);
+  expect(
+    buildConsolidationPrompt("what is X?", [
+      { label: "Gemini 3.5 Flash-Lite", text: "answer one" },
+      { label: "GPT-OSS 120B (Groq)", text: "answer two" },
+    ]),
+  ).toContain("what is X?");
+});
+
+test("genie-ask route: bad body 400; no keys configured 503", async ({ request }) => {
+  const bad = await request.post("/api/genie-ask", { data: {} });
+  expect(bad.status()).toBe(400);
+  const noKeys = await request.post("/api/genie-ask", {
+    data: { question: "what is a transformer" },
+  });
+  expect(noKeys.status()).toBe(503);
+  expect((await noKeys.json()).error).toBe("not_configured");
+});
 
 test.use({
   baseURL: "http://localhost:3000",
@@ -184,4 +244,212 @@ test("390px: panel opens with no horizontal overflow", async ({ page }) => {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflowAfter).toBe(0);
+});
+
+const CONSOLIDATED_MARKER = "CONSOLIDATED-ANSWER-MARKER-9K2";
+
+/** Stub the token route so the Live path starts with no real key. */
+async function stubLiveToken(page: Page) {
+  await page.route("**/api/genie-live-token", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: { configured: true } });
+    } else {
+      await route.fulfill({ json: { token: "fake-token" } });
+    }
+  });
+}
+
+/**
+ * Mock Live transport that plays a non-help question through the
+ * askModels tool: user transcript, then a toolCall, then — once the
+ * app answers the tool — the scripted spoken reply. Tool responses
+ * are recorded on window.__GENIE_TEST_TOOL_RESPONSES__ so the test
+ * can prove what the app passed back to the model.
+ */
+async function stubLiveAskModels(page: Page, spokenReply: string) {
+  await page.addInitScript(
+    ({ reply }: { reply: string }) => {
+      (window as unknown as { __GENIE_TEST_TOOL_RESPONSES__: unknown[] }).__GENIE_TEST_TOOL_RESPONSES__ = [];
+      (window as unknown as { __GENIE_LIVE_TEST__: unknown }).__GENIE_LIVE_TEST__ = {
+        idleMs: 60000,
+        connect: async ({ callbacks }: { callbacks: Record<string, (arg?: never) => void> }) => {
+          const session = {
+            sendRealtimeInput: () => undefined,
+            sendClientContent: () => undefined,
+            sendToolResponse: (params: {
+              functionResponses: Array<{ id?: string; name?: string; response?: unknown }>;
+            }) => {
+              const recs = (window as unknown as { __GENIE_TEST_TOOL_RESPONSES__: unknown[] })
+                .__GENIE_TEST_TOOL_RESPONSES__;
+              recs.push(...params.functionResponses);
+              window.setTimeout(() => {
+                (callbacks.onmessage as (m: unknown) => void)({
+                  serverContent: {
+                    outputTranscription: { text: reply, finished: true },
+                    turnComplete: true,
+                  },
+                });
+              }, 100);
+            },
+            sendContextUpdate: () => undefined,
+            close: () => undefined,
+          };
+          window.setTimeout(() => {
+            (callbacks.onopen as () => void)();
+            (callbacks.onmessage as (m: unknown) => void)({
+              setupComplete: true,
+              serverContent: {},
+            });
+            (callbacks.onmessage as (m: unknown) => void)({
+              serverContent: {
+                inputTranscription: {
+                  text: "what is a large language model",
+                  finished: true,
+                },
+              },
+            });
+            (callbacks.onmessage as (m: unknown) => void)({
+              toolCall: {
+                functionCalls: [
+                  {
+                    id: "call-1",
+                    name: "askModels",
+                    args: { question: "what is a large language model" },
+                  },
+                ],
+              },
+            });
+          }, 100);
+          return session;
+        },
+      };
+    },
+    { reply: spokenReply },
+  );
+}
+
+test("live askModels: non-help question checks the models once, speaks one consolidated answer", async ({
+  page,
+}) => {
+  let askRequests = 0;
+  await stubLiveToken(page);
+  await stubLiveAskModels(page, `CONSOLIDATED-ANSWER-MARKER-9K2 A large language model predicts the next word.`);
+  // Slow the stubbed route down so the "Checking the models…" state
+  // is observable instead of flashing past.
+  await page.route("**/api/genie-ask", async (route) => {
+    askRequests++;
+    expect(route.request().method()).toBe("POST");
+    const body = route.request().postDataJSON() as { question?: string };
+    expect(body.question).toContain("large language model");
+    await new Promise((r) => setTimeout(r, 1000));
+    await route.fulfill({
+      json: {
+        answer: "A large language model predicts the next word.",
+        modelsUsed: ["Gemini 3.5 Flash-Lite", "GPT-OSS 120B (Groq)"],
+        disagreed: false,
+        outOfScope: false,
+      },
+    });
+  });
+
+  await openGenie(page);
+  await page.getByTestId("genie-talk-start").click();
+  await expect(page.getByTestId("genie-talk-note")).toContainText("Checking the models", {
+    timeout: 15000,
+  });
+  await expect(page.getByTestId("genie-talk-messages")).toContainText(CONSOLIDATED_MARKER, {
+    timeout: 15000,
+  });
+  // One consolidated answer, not three model answers in sequence.
+  const messages = await page.getByTestId("genie-talk-messages").innerText();
+  expect(messages.match(/large language model/g)?.length).toBeGreaterThanOrEqual(1);
+  expect(askRequests).toBe(1);
+  const toolResponses = await page.evaluate(
+    () =>
+      (window as unknown as { __GENIE_TEST_TOOL_RESPONSES__: Array<{ name?: string; response?: unknown }> })
+        .__GENIE_TEST_TOOL_RESPONSES__,
+  );
+  expect(toolResponses).toHaveLength(1);
+  expect(toolResponses[0].name).toBe("askModels");
+});
+
+test("live help stays instant: no model call for a help question", async ({ page }) => {
+  let askRequests = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("/api/genie-ask")) askRequests++;
+  });
+  await stubLiveToken(page);
+  // Same mock shape as the ephemeral test: the model answers the
+  // help question straight from the snapshot — no toolCall at all.
+  await page.addInitScript(() => {
+    (window as unknown as { __GENIE_LIVE_TEST__: unknown }).__GENIE_LIVE_TEST__ = {
+      idleMs: 60000,
+      connect: async ({ callbacks }: { callbacks: Record<string, (arg?: never) => void> }) => {
+        const session = {
+          sendRealtimeInput: () => undefined,
+          sendClientContent: () => undefined,
+          sendToolResponse: () => undefined,
+          sendContextUpdate: () => undefined,
+          close: () => undefined,
+        };
+        window.setTimeout(() => {
+          (callbacks.onopen as () => void)();
+          (callbacks.onmessage as (m: unknown) => void)({
+            setupComplete: true,
+            serverContent: {},
+          });
+          (callbacks.onmessage as (m: unknown) => void)({
+            serverContent: {
+              inputTranscription: { text: "how do I use chat", finished: true },
+              outputTranscription: {
+                text: "TALK-TRANSCRIPT-MARKER-7Q3 Use the Chat playground.",
+                finished: true,
+              },
+              turnComplete: true,
+            },
+          });
+        }, 100);
+        return session;
+      },
+    };
+  });
+
+  await openGenie(page);
+  await page.getByTestId("genie-talk-start").click();
+  await expect(page.getByTestId("genie-talk-messages")).toContainText(TALK_MARKER, {
+    timeout: 15000,
+  });
+  expect(askRequests).toBe(0);
+});
+
+test("live askModels failure is passed through honestly, not invented", async ({
+  page,
+}) => {
+  await stubLiveToken(page);
+  await stubLiveAskModels(
+    page,
+    "I couldn't reach the models just now — try asking in Chat instead.",
+  );
+  await page.route("**/api/genie-ask", async (route) => {
+    await route.fulfill({ status: 502, json: { error: "models_unavailable" } });
+  });
+
+  await openGenie(page);
+  await page.getByTestId("genie-talk-start").click();
+  await expect(page.getByTestId("genie-talk-messages")).toContainText(
+    "I couldn't reach the models just now",
+    { timeout: 15000 },
+  );
+  const toolResponses = await page.evaluate(
+    () =>
+      (window as unknown as { __GENIE_TEST_TOOL_RESPONSES__: Array<{ name?: string; response?: unknown }> })
+        .__GENIE_TEST_TOOL_RESPONSES__,
+  );
+  expect(toolResponses).toHaveLength(1);
+  expect(toolResponses[0].name).toBe("askModels");
+  // The app passed the failure through — it did not invent an answer.
+  expect(JSON.stringify(toolResponses[0].response)).toContain("models-unavailable");
+  expect(await page.getByTestId("genie-talk-messages").innerText()).not.toContain(
+    CONSOLIDATED_MARKER,
+  );
 });

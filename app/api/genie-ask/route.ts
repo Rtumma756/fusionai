@@ -1,0 +1,196 @@
+import { NextResponse } from "next/server";
+import { generateText } from "ai";
+import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
+import { CHAT_MODELS } from "@/lib/models";
+import {
+  GENIE_ASK_MAX_QUESTION_CHARS,
+  buildConsolidationPrompt,
+  buildFanoutPrompt,
+  buildFanoutSystemPrompt,
+  parseConsolidation,
+  type FanoutAnswer,
+} from "@/lib/genie-ask";
+
+/**
+ * POST /api/genie-ask — Genie's "ask the models" fan-out.
+ * Body: { question: string, docExcerpt?: string }
+ *
+ * Reuses the Chat playground's model layer (resolveModel +
+ * generateText — the same SDK /api/chat uses). No second fan-out,
+ * no new keys, no new services: the same free Gemini / Groq /
+ * OpenRouter models, the same server-only env vars.
+ *
+ * Flow: fan out to the Chat models in parallel (unconfigured models
+ * are skipped, failures are skipped) -> one consolidation call on
+ * the first available model merges the answers into ONE short spoken
+ * answer, noting briefly if the models disagree. The consolidator is
+ * also the scope judge: a question outside FusionAI / its models /
+ * the user's document returns outOfScope instead of an answer.
+ *
+ * Response: { answer, modelsUsed, disagreed, outOfScope }.
+ * No model configured -> 503 { error: "not_configured" }.
+ * Every configured model failed, or consolidation failed ->
+ * 502 { error: "models_unavailable" }. No stack traces, no key
+ * material, ever.
+ */
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+const FANOUT_MAX_TOKENS = 300;
+const CONSOLIDATION_MAX_TOKENS = 300;
+/** One slow provider must not hold the whole answer hostage. */
+const PER_MODEL_TIMEOUT_MS = 15_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("model timeout")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+interface AskBody {
+  question?: unknown;
+  docExcerpt?: unknown;
+}
+
+export async function POST(req: Request): Promise<NextResponse> {
+  let body: AskBody;
+  try {
+    body = (await req.json()) as AskBody;
+  } catch {
+    return NextResponse.json(
+      { error: "Request body must be valid JSON." },
+      { status: 400 },
+    );
+  }
+  const question = typeof body.question === "string" ? body.question.trim() : "";
+  if (!question) {
+    return NextResponse.json(
+      { error: "question is required and must be a non-empty string." },
+      { status: 400 },
+    );
+  }
+  if (question.length > GENIE_ASK_MAX_QUESTION_CHARS) {
+    return NextResponse.json(
+      { error: `question is too long (max ${GENIE_ASK_MAX_QUESTION_CHARS} characters).` },
+      { status: 400 },
+    );
+  }
+  const docExcerpt =
+    typeof body.docExcerpt === "string" && body.docExcerpt.trim()
+      ? body.docExcerpt.trim().slice(0, 4000)
+      : undefined;
+
+  // Fan-out: same Chat models as the playground, in parallel.
+  const fanout = await Promise.allSettled(
+    CHAT_MODELS.map(async (entry): Promise<FanoutAnswer | null> => {
+      let model;
+      try {
+        model = resolveModel(entry.id);
+      } catch (error) {
+        if (error instanceof ApiKeyMissingError) return null; // skip silently
+        return null;
+      }
+      try {
+        const result = await withTimeout(
+          generateText({
+            model,
+            system: buildFanoutSystemPrompt(),
+            prompt: buildFanoutPrompt(question, docExcerpt),
+            maxOutputTokens: FANOUT_MAX_TOKENS,
+          }),
+          PER_MODEL_TIMEOUT_MS,
+        );
+        const text = (result.text ?? "").trim();
+        return text ? { label: entry.label, text } : null;
+      } catch {
+        return null; // one model's failure never fails the whole answer
+      }
+    }),
+  );
+  const answers = fanout
+    .filter(
+      (r): r is PromiseFulfilledResult<FanoutAnswer | null> =>
+        r.status === "fulfilled",
+    )
+    .map((r) => r.value)
+    .filter((a): a is FanoutAnswer => a !== null);
+
+  if (answers.length === 0) {
+    // Distinguish "nothing configured" from "everything failed".
+    const anyConfigured = CHAT_MODELS.some((entry) => {
+      try {
+        resolveModel(entry.id);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!anyConfigured) {
+      return NextResponse.json({ error: "not_configured" }, { status: 503 });
+    }
+    return NextResponse.json(
+      { error: "models_unavailable" },
+      { status: 502 },
+    );
+  }
+
+  // Consolidation: first available model merges into one spoken answer.
+  let consolidator;
+  try {
+    consolidator = resolveModel(CHAT_MODELS[0].id);
+  } catch {
+    consolidator = null;
+  }
+  if (!consolidator) {
+    // Gemini (first in CHAT_MODELS) has no key — consolidate on any
+    // model that answered instead.
+    try {
+      const firstAnswering = CHAT_MODELS.find((m) =>
+        answers.some((a) => a.label === m.label),
+      );
+      consolidator = firstAnswering ? resolveModel(firstAnswering.id) : null;
+    } catch {
+      consolidator = null;
+    }
+  }
+  if (!consolidator) {
+    return NextResponse.json(
+      { error: "models_unavailable" },
+      { status: 502 },
+    );
+  }
+  let consolidated: string;
+  try {
+    const result = await withTimeout(
+      generateText({
+        model: consolidator,
+        prompt: buildConsolidationPrompt(question, answers),
+        maxOutputTokens: CONSOLIDATION_MAX_TOKENS,
+      }),
+      PER_MODEL_TIMEOUT_MS,
+    );
+    consolidated = (result.text ?? "").trim();
+  } catch {
+    return NextResponse.json(
+      { error: "models_unavailable" },
+      { status: 502 },
+    );
+  }
+  if (!consolidated) {
+    return NextResponse.json(
+      { error: "models_unavailable" },
+      { status: 502 },
+    );
+  }
+  const parsed = parseConsolidation(consolidated);
+  return NextResponse.json({
+    answer: parsed.answer,
+    modelsUsed: answers.map((a) => a.label),
+    disagreed: parsed.disagreed,
+    outOfScope: parsed.outOfScope,
+  });
+}

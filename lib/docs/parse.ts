@@ -14,7 +14,8 @@ import {
 } from "./adobe-usage";
 import { tryGotenbergConvert } from "./gotenberg";
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
+import { MAX_FILE_BYTES } from "./limits";
+export { MAX_FILE_BYTES } from "./limits";
 export { MAX_SECTION_CHARS };
 
 export function detectKind(fileName: string): DocKind | null {

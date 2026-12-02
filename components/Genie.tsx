@@ -17,10 +17,13 @@
  *
  * Spoken answers come from lib/genie.ts (rule-based, no API key, no
  * backend, no cost) in browser-voice mode, or from the Live session
- * grounded on the app's own snapshot + the getAppSnapshot tool. Genie
- * is a HELP assistant only — it explains how FusionAI works, never
- * answers general questions, never writes content, never edits a
- * document. One big "End" button stops everything.
+ * grounded on the app's own snapshot + the getAppSnapshot and askModels
+ * tools. Genie is a HELP assistant first — it explains how FusionAI
+ * works, and for questions outside the help content it asks the Chat
+ * models underneath (POST /api/genie-ask) and speaks back ONE
+ * consolidated answer. It never answers general questions, never writes
+ * content, never edits a document. One big "End" button stops
+ * everything.
  *
  * STANDING RULE — Talk conversations are EPHEMERAL. Different people
  * may use Talk (the user may share an app link with different people),
@@ -36,11 +39,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  answerQuestion,
   buildLiveSnapshot,
   buildLiveSystemInstruction,
   executeAppSnapshot,
+  fetchModelAnswer,
   FREE_TIER_NOTE,
+  REDIRECT_TEXT,
+  routeQuestion,
   type GenieContext,
 } from "../lib/genie";
 import { hasVoiceFor, pickVoice, speechLang, toSpeakableChunks } from "../lib/genie-voice";
@@ -333,17 +338,10 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     setTalkNote(null);
     setBrowserHeard("");
 
-    const finishBrowserTurn = () => {
-      const heard = recHeardRef.current.trim();
-      recHeardRef.current = "";
-      recSpeechStartedRef.current = false;
-      setBrowserHeard("");
-      if (!heard) return;
-      const reply = answerQuestion(heard, getCtx());
-      const userMsg: Msg = { id: nextId(), role: "user", text: heard };
+    const answerAndSpeak = (reply: string) => {
       const genieMsg: Msg = { id: nextId(), role: "genie", text: reply };
       // Memory only — Talk turns are never persisted.
-      setTalkMsgs((prev) => [...prev, userMsg, genieMsg]);
+      setTalkMsgs((prev) => [...prev, genieMsg]);
       recSpeakingRef.current = true;
       try {
         rec.stop();
@@ -358,6 +356,48 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
         } catch {
           /* recognition will restart via onend */
         }
+      });
+    };
+
+    const finishBrowserTurn = () => {
+      const heard = recHeardRef.current.trim();
+      recHeardRef.current = "";
+      recSpeechStartedRef.current = false;
+      setBrowserHeard("");
+      if (!heard) return;
+      const userMsg: Msg = { id: nextId(), role: "user", text: heard };
+      // Memory only — Talk turns are never persisted.
+      setTalkMsgs((prev) => [...prev, userMsg]);
+      const routed = routeQuestion(heard, getCtx());
+      if (routed.type !== "models") {
+        answerAndSpeak(routed.text);
+        return;
+      }
+      // Models path: stop listening, show the wait honestly, then
+      // speak the single consolidated answer.
+      recSpeakingRef.current = true;
+      try {
+        rec.stop();
+      } catch {
+        /* ignore */
+      }
+      setTalkNote("Checking the models…");
+      void fetchModelAnswer(routed.question).then((res) => {
+        if (!recActiveRef.current) return;
+        setTalkNote(null);
+        if (!res.ok) {
+          answerAndSpeak(
+            res.error === "no-models"
+              ? "The Chat models aren't set up yet, so I can't check them — ask in Chat instead, once the models are configured."
+              : "I couldn't reach the models just now — try asking in Chat instead.",
+          );
+          return;
+        }
+        if (res.result.outOfScope) {
+          answerAndSpeak(REDIRECT_TEXT);
+          return;
+        }
+        answerAndSpeak(res.result.answer);
       });
     };
 
@@ -447,6 +487,32 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
       tools: liveTools(),
       onToolCall: async (name, args) => {
         if (name === "getAppSnapshot") return executeAppSnapshot(getCtx(), args);
+        if (name === "askModels") {
+          const question = typeof args.question === "string" ? args.question : "";
+          if (!question.trim()) return { error: "no question given" };
+          setTalkNote("Checking the models…");
+          try {
+            const res = await fetchModelAnswer(question);
+            if (liveRef.current) setTalkNote(null);
+            if (!res.ok) {
+              return {
+                error:
+                  res.error === "no-models"
+                    ? "models-not-configured"
+                    : "models-unavailable",
+              };
+            }
+            return {
+              answer: res.result.answer,
+              modelsUsed: res.result.modelsUsed,
+              disagreed: res.result.disagreed,
+              outOfScope: res.result.outOfScope,
+            };
+          } catch {
+            if (liveRef.current) setTalkNote(null);
+            return { error: "models-unavailable" };
+          }
+        }
         return { error: "unknown tool" };
       },
       callbacks: {
@@ -610,9 +676,10 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
             {talkMsgs.length === 0 && (
               <p className={styles.talkHint}>
                 Talk is a live voice call with Genie. Ask how to use
-                FusionAI — Chat, Docs, models, BYOK, limits. Talk
-                conversations are never saved: when the call ends, the
-                transcript is discarded.
+                FusionAI — Chat, Docs, models, BYOK, limits — or ask
+                about the models themselves, and Genie will check them
+                and speak back one answer. Talk conversations are never
+                saved: when the call ends, the transcript is discarded.
               </p>
             )}
             {talkMsgs.map((m) => (

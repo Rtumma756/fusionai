@@ -9,18 +9,21 @@
  * from the registry or a named constant in this repo.
  *
  * THIS APP IS DIFFERENT from IndiaInvest's Genie: Genie here is a HELP
- * assistant only. It answers how-to questions and questions about the
- * app's own features and limits. It does NOT duplicate or replace the
- * Chat playground — it never answers general questions, never writes
- * content, never edits a document. Anything open-ended belongs in Chat
- * (general questions) or Docs (document edits), and Genie says so.
+ * assistant first. It answers how-to questions and questions about the
+ * app's own features and limits from this knowledge base, instantly and
+ * with no model call. For questions OUTSIDE the help content — about
+ * FusionAI, its models, or the user's document — it asks the Chat
+ * models underneath (POST /api/genie-ask) and speaks back ONE
+ * consolidated answer. It never answers general questions, never
+ * writes content, never edits a document. Anything open-ended belongs
+ * in Chat (general questions) or Docs (document edits), and Genie
+ * says so.
  *
- * TALK ONLY: there is no text chat. The rule-based answerQuestion()
+ * TALK ONLY: there is no text chat. The rule-based routeQuestion()
  * below serves the browser-voice Talk fallback (spoken question in,
- * spoken answer out). The Live voice path is grounded on
- * buildLiveSnapshot() + the getAppSnapshot tool instead.
- *
- * No LLM chat route exists for this app. Genie stays rule-based.
+ * spoken answer out) and decides whether a question is help (instant),
+ * models (fan-out), or a redirect. The Live voice path is grounded on
+ * buildLiveSnapshot() + the getAppSnapshot and askModels tools instead.
  */
 
 import {
@@ -29,7 +32,7 @@ import {
   getModelById,
   MAX_MODELS_PER_PROMPT,
 } from "./models";
-import { MAX_FILE_BYTES } from "./docs/parse";
+import { MAX_FILE_BYTES } from "./docs/limits";
 import { MAX_SECTION_CHARS } from "./docs/sectioning";
 import { ADOBE_MONTHLY_CAP } from "./docs/adobe-usage";
 
@@ -88,12 +91,16 @@ function fixed(text: string): AnswerFn {
   return () => text;
 }
 
+/** What Genie says when a question belongs in Chat or Docs instead. */
+export const REDIRECT_TEXT =
+  "That's a job for the Chat playground, not for me — I'm the help assistant, I only explain how FusionAI itself works. Tap Chat at the top, pick up to 3 models, and ask your question there to compare their answers side by side.";
+
 const INTENTS: Intent[] = [
   {
     id: "greeting",
     keywords: ["hello", "hi", "hey", "good morning", "good afternoon", "good evening"],
     answer: fixed(
-      "Hello! I'm Genie, the helper for FusionAI. I can explain how to use Chat and Docs — the models, the fallback chain, BYOK keys, on-device editing, the upload limit, and where your work is saved. I don't answer general questions or edit documents myself — that's what Chat and Docs are for. What would you like to know?",
+      "Hello! I'm Genie, the helper for FusionAI. I can explain how to use Chat and Docs — the models, the fallback chain, BYOK keys, on-device editing, the upload limit, and where your work is saved. If a question isn't about how FusionAI works, I'll check it with the Chat models and speak back one answer. I don't answer general questions or edit documents myself — that's what Chat and Docs are for. What would you like to know?",
     ),
   },
   {
@@ -272,27 +279,25 @@ const INTENTS: Intent[] = [
       ].join("\n"),
   },
   {
-    id: "not-chat",
+    id: "create-or-edit",
     keywords: [
       "write",
       "write me",
       "draft",
-      "answer this",
       "summarise",
       "summarize",
-      "explain",
-      "what is",
-      "tell me about",
+      "edit my",
+      "edit the document",
+      "change my document",
+      "rewrite",
     ],
-    answer: fixed(
-      "That's a job for the Chat playground, not for me — I'm the help assistant, I only explain how FusionAI itself works. Tap Chat at the top, pick up to 3 models, and ask your question there to compare their answers side by side.",
-    ),
+    answer: fixed(REDIRECT_TEXT),
   },
   {
     id: "help",
     keywords: ["help", "what can you do", "guide", "how to", "how do i"],
     answer: fixed(
-      "I can help with how to use FusionAI — Chat (ask once, compare up to 3 free models side by side), Docs (upload, AI edit, review the diff, download), the models and their free-tier limits, the Docs fallback chain, BYOK keys, on-device editing, the 25 MB upload limit, and where your work is saved. Just ask out loud. For anything else — a general question, or an actual document edit — use Chat or Docs themselves.",
+      "I can help with how to use FusionAI — Chat (ask once, compare up to 3 free models side by side), Docs (upload, AI edit, review the diff, download), the models and their free-tier limits, the Docs fallback chain, BYOK keys, on-device editing, the 25 MB upload limit, and where your work is saved. If a question isn't about how FusionAI works, I'll check it with the Chat models and speak back one answer. Just ask out loud. For anything else — a general question, or an actual document edit — use Chat or Docs themselves.",
     ),
   },
 ];
@@ -341,15 +346,20 @@ export function buildLiveSnapshot(ctx: GenieContext): string {
  * System instruction for the Live session. The snapshot is the model's
  * only source of numbers — it must never invent a price, limit or quota,
  * and must say when something is not configured. It is a HELP assistant
- * only: it must refuse general questions and document edits and point
+ * first: it answers how-to questions from the snapshot and the
+ * getAppSnapshot tool. For a question outside the help content that IS
+ * about FusionAI, its models, or the user's document, it calls the
+ * askModels tool and speaks back the single consolidated answer it
+ * returns. It refuses general questions and document edits and points
  * the user to Chat or Docs instead.
  */
 export function buildLiveSystemInstruction(snapshot: string): string {
   return [
     "You are Genie, the voice helper inside the FusionAI app. Reply in English only. Keep spoken replies short — one or two sentences where possible, plain numbers, no markdown, no lists unless asked.",
     "Use ONLY the numbers in the live snapshot below, and numbers returned by the getAppSnapshot tool. Never invent a limit, quota, price or model name. If something is not configured or you do not know it, say so plainly instead of guessing.",
-    "You are a HELP assistant only. You explain how FusionAI works: the Chat playground (ask once, compare up to 3 free models side by side), Docs studio (upload, AI edit, review the diff, download), the models and their free-tier limits, the Docs fallback chain, BYOK keys, on-device editing, the upload limit, and where work is saved.",
-    "If the user asks a general question, asks you to write or draft anything, or asks you to edit a document, do NOT do it — say briefly that Chat is for general questions and Docs is for document edits, and tell them which one to open.",
+    "You are a HELP assistant first. You explain how FusionAI works: the Chat playground (ask once, compare up to 3 free models side by side), Docs studio (upload, AI edit, review the diff, download), the models and their free-tier limits, the Docs fallback chain, BYOK keys, on-device editing, the upload limit, and where work is saved.",
+    "If the user asks a question that is NOT about how FusionAI works, but IS about FusionAI, its models, or their document, call the askModels tool with the user's question and speak back the single consolidated answer it returns. If the tool says the question was out of scope, or that the models could not be reached, say so briefly and point the user to Chat.",
+    "If the user asks a general question, asks you to write or draft anything, or asks you to edit a document, do NOT do it and do NOT call askModels — say briefly that Chat is for general questions and Docs is for document edits, and tell them which one to open.",
     `Live snapshot (data as stated inside it):\n${snapshot}`,
   ].join("\n\n");
 }
@@ -403,10 +413,18 @@ export function executeAppSnapshot(
 }
 
 /**
- * Answer a user question. Returns the reply text. Best keyword-matching
- * intent wins; then the fallback. Rule-based only — no LLM, no network.
+ * Route a spoken question. Help questions are answered instantly from
+ * the knowledge base (no model call). Write/draft/edit requests are
+ * redirected to Chat/Docs. Everything else goes to the models — the
+ * server consolidator judges scope and answers OUT_OF_SCOPE for
+ * general questions, which the caller turns into the redirect.
  */
-export function answerQuestion(text: string, ctx: GenieContext): string {
+export type RoutedQuestion =
+  | { type: "answer"; text: string }
+  | { type: "redirect"; text: string }
+  | { type: "models"; question: string };
+
+export function routeQuestion(text: string, ctx: GenieContext): RoutedQuestion {
   const lower = text.toLowerCase();
   let best: Intent | null = null;
   let bestHits = 0;
@@ -420,6 +438,71 @@ export function answerQuestion(text: string, ctx: GenieContext): string {
       best = intent;
     }
   }
-  if (best && bestHits > 0) return best.answer(ctx);
-  return FALLBACK;
+  if (best && bestHits > 0) {
+    if (best.id === "create-or-edit") {
+      return { type: "redirect", text: best.answer(ctx) };
+    }
+    return { type: "answer", text: best.answer(ctx) };
+  }
+  return { type: "models", question: text };
+}
+
+/**
+ * Answer a user question synchronously (help or redirect only). Kept
+ * for callers that cannot make a model call: a question that would go
+ * to the models gets the redirect text instead.
+ */
+export function answerQuestion(text: string, ctx: GenieContext): string {
+  const routed = routeQuestion(text, ctx);
+  return routed.type === "models" ? REDIRECT_TEXT : routed.text;
+}
+
+/** One consolidated answer from POST /api/genie-ask. */
+export interface ModelAnswer {
+  answer: string;
+  modelsUsed: string[];
+  disagreed: boolean;
+  outOfScope: boolean;
+}
+
+export type ModelAnswerError = "no-models" | "unavailable";
+
+/**
+ * Ask the FusionAI models via the server fan-out route. Keys stay on
+ * the server; the browser only sends the question and receives one
+ * consolidated answer. Never throws — failures come back as an error
+ * kind the caller reports honestly.
+ */
+export async function fetchModelAnswer(
+  question: string,
+): Promise<
+  | { ok: true; result: ModelAnswer }
+  | { ok: false; error: ModelAnswerError }
+> {
+  try {
+    const res = await fetch("/api/genie-ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    if (res.status === 503) return { ok: false, error: "no-models" };
+    if (!res.ok) return { ok: false, error: "unavailable" };
+    const data = (await res.json()) as Partial<ModelAnswer>;
+    if (typeof data.answer !== "string" || typeof data.outOfScope !== "boolean") {
+      return { ok: false, error: "unavailable" };
+    }
+    return {
+      ok: true,
+      result: {
+        answer: data.answer,
+        modelsUsed: Array.isArray(data.modelsUsed)
+          ? (data.modelsUsed as unknown[]).map(String)
+          : [],
+        disagreed: Boolean(data.disagreed),
+        outOfScope: data.outOfScope,
+      },
+    };
+  } catch {
+    return { ok: false, error: "unavailable" };
+  }
 }
