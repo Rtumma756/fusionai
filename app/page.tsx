@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import ChatPlayground from "@/components/ChatPlayground";
 import DocsStudio from "@/components/DocsStudio";
+import Genie from "@/components/Genie";
 import { CHAT_MODELS } from "@/lib/models";
 
 type Mode = "chat" | "docs";
@@ -205,6 +206,7 @@ export default function Home() {
           </footer>
         </>
       )}
+      <Genie mode={mode} />
     </div>
   );
 }
