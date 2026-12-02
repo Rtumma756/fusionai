@@ -9,9 +9,22 @@ on End/panel close. HELP assistant only — answers from the app's own registry
 (models, fallback cascade, BYOK, upload cap, storage); general questions and
 document edits are redirected to Chat/Docs. English only, no language toggle.
 
-Playwright suite tests/genie.spec.ts: 5/5 green (token route, Talk-only panel,
-fallback honesty, ephemeral transcript, 390px). Real voice quality can only be
-confirmed on the user's own phone.
+Playwright suite tests/genie.spec.ts: 11/11 green (token route, Talk-only panel,
+fallback honesty, ephemeral transcript, 390px, plus the models upgrade below).
+Real voice quality can only be confirmed on the user's own phone.
+
+## Upgrade (Dec 2, 2026 — user: "Do what works best"): Genie asks the models
+
+Help questions still answer instantly from the knowledge base, no model call.
+For questions outside the help content — about FusionAI, its models, or the
+user's document — Genie now asks the Chat models underneath (POST
+/api/genie-ask: same free Gemini / Groq / OpenRouter models, fan-out +
+one consolidated spoken answer, disagreement noted briefly). The
+consolidator is the scope judge: general questions get OUT_OF_SCOPE and the
+panel redirects to Chat. Both voice paths use it (askModels tool in Live,
+routeQuestion in browser voice) with a "Checking the models…" state. If no
+model replies, Genie says so plainly. Talk-only, memory-only transcripts,
+free-tier note unchanged. Commit e081ae7.
 
 ## Original hold note (Nov 29, 2026 — superseded by the Dec 2 go-ahead)
 verdict "very bad" (language toggle doesn't switch anything; speech recognition
