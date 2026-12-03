@@ -1,0 +1,171 @@
+# FusionAI quality bar — the good aspects, kept
+
+This file is the permanent record of what is good about FusionAI and must
+never be lost to a new fix. Every item is covered by the regression suite
+(`tests/`, run with `npm test`), and no fix or update ships unless the
+suite is green. Items that can only be proven on the user's phone are
+marked **[phone test]** — they are never claimed verified from a desktop
+or CI run.
+Last updated: Dec 3, 2026.
+Live: https://ai-fiesta-prototype.vercel.app
+Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
+
+## Standing rules (never drop)
+
+1. **Free now, no billing, no accounts, no database.** No paywall, no
+   sign-up, no server-side storage of documents or chats. Free tiers
+   only; never link a card to the demo project.
+2. **Keep both modes.** Chat playground AND Docs studio, with a mode
+   switcher. (User-approved Nov 29, 2026, 09:23 EST — "KEEP BOTH
+   MODES".)
+3. **Docs stay private by design.** Parsing is client-side; only the
+   changed section ever goes to a model; preview-first — nothing is
+   written to a file until the user accepts the change.
+4. **Genie is Talk-only voice — voice, no typing, no typing fallback.**
+   Talk conversations are never saved: the transcript is wiped when
+   the call ends and nothing is stored.
+5. **A model failing never kills the others.** Chat fan-out is one
+   independent request per model; a 429 in one column is isolated to
+   that column with its own Retry button.
+6. **Limits are enforced, not suggested.** Max 3 models per prompt,
+   4,000 prompt characters, 512 max output tokens, 25 MB upload cap.
+
+## Proven good — chat playground
+
+1. **Fan-out to up to 3 free models, side by side.** Gemini 3.5
+   Flash-Lite, GPT-OSS 120B (Groq), Gemma 4 31B `:free` (OpenRouter).
+   Keys in Vercel: Gemini, Groq, OpenRouter. Mistral is in the
+   registry but NOT configured — it must show a clear "not
+   configured" state, never a silent failure.
+2. **Per-column isolation.** One model's 429/401 shows only in its own
+   column, with a Retry button; the other columns keep streaming.
+   (README, Nov 19, 2026 build.)
+3. **History lives in the visitor's own browser only**
+   (localStorage). No shared state, no server history.
+
+## Proven good — Docs studio
+
+Verified Nov 29, 2026: `npm run build` passes; Playwright smoke
+45/45 on the local production build; live-verified Nov 29 ~09:57 EST,
+all checks passed.
+
+1. **Both modes intact with a working mode switcher** — Chat
+   untouched by the Docs rebuild.
+2. **Client-side parsing (zero tokens, doc never leaves the browser):**
+   PDF via pdf.js, DOCX via mammoth, XLSX via SheetJS.
+3. **Only the changed section is sent** — capped at 16,000 chars
+   (~4k tokens); larger sections are refused with a "split the
+   section" hint, never silently truncated.
+4. **Preview-first:** word-level diff (red strikethrough / green
+   insert), per-change Accept / Reject; rejected changes never reach
+   the file. Export (DOCX / PDF / XLSX) is a clean local rebuild.
+5. **Edit cascade, cheapest first, stopping at the first success:**
+   IndexedDB edit cache → on-device (opt-in only) → BYOK → Gemini
+   rotation (Gemma 27B → 12B → 4B → Flash-Lite → Flash) → Groq →
+   Requesty → NVIDIA NIM → Cloudflare Workers AI → OpenRouter `:free`
+   → SambaNova → Cohere trial. Any layer that cannot run is skipped
+   silently, never an error. If every layer fails: a clear "all
+   layers failed" error, document and preview intact.
+6. **IndexedDB storage + edit cache.** Working document auto-saved and
+   auto-restored across reload ("fusionai-docs", v2); identical edits
+   are never paid for twice ("cached · 0 tokens" badge, meter
+   unchanged).
+7. **BYOK works, browser-only.** The visitor's own key is stored only
+   in their localStorage and calls the provider direct from the
+   browser; the server is never called for a BYOK edit ("your key"
+   badge).
+8. **Upload cap 25 MB** — a 26 MB file is rejected with a plain
+   message. (Was 10 MB; raised Nov 29.)
+9. **Token meter is honest.** Counts only real API usage; cache and
+   on-device cost 0. Estimates are labelled as estimates.
+10. **Fallbacks fail cleanly.** `/api/parse-pdf` and `/api/convert`
+    return 503 without their keys; Adobe PDF Services fallback is
+    hard-capped at 500 transactions/month in code (≤ 4 MB files
+    only). Gotenberg config exists but is NOT deployed. Optional keys
+    NOT yet set in Vercel: REQUESTY, NVIDIA, SambaNova, Cohere,
+    Adobe, Gotenberg, WORKER_AI_URL.
+11. **Three-step Docs flow:** 1 Upload → 2 Edit → 3 Approve &
+    Download, with limits stated in the UI.
+
+## Proven good — Genie (Talk-only help assistant)
+
+Live Dec 2, 2026 (commit `ab7221d`; Playwright suite 5/5 local;
+live check: home HTTP 200, Genie markers in the shipped chunk,
+`GET /api/genie-live-token` returns `{"configured":true}`).
+
+1. **Talk-only panel:** no text input, no suggestion chips, "Talk
+   only (voice)" path label, free-tier note visible, no console
+   errors.
+2. **Help stays instant, creation redirects.** Help questions are
+   answered from the knowledge base with no model call; "write me a
+   poem" redirects to Chat; general questions go to the models.
+3. **Genie asks the models — one consolidated answer.** A non-help
+   question fans out once and speaks a single consolidated answer,
+   not three model answers in sequence. Out-of-scope questions are
+   pre-filtered with no model call.
+4. **Four optimizations live** (commit `335d1cf`): doc excerpt
+   (bounded, ≤ 4,000 chars), pre-filter, word-boundary routing
+   (no substring accidents — "pays attention" does not match "pay"),
+   fast path. Runtime grounding verified 4/4 Dec 2 (chat use, 25 MB
+   upload limit, edit-fails fallback chain, poem redirected to Chat).
+5. **Document questions use only an excerpt.** The open document's
+   excerpt (bounded, named) travels to `/api/genie-ask`; the document
+   itself stays in the browser. With no document open: an honest
+   error, no model call.
+6. **Failures are passed through honestly, never invented.** A
+   models-unavailable failure reaches the user as "I couldn't reach
+   the models just now", not a made-up answer.
+7. **Ephemeral talk.** The Talk transcript is wiped on End; after
+   reload, no Talk text exists in localStorage, sessionStorage, or
+   IndexedDB, and Genie holds no persisted history key.
+8. **Mobile-fit.** 390px panel opens with no horizontal overflow.
+
+## Known risk — not a good aspect (do not hide it)
+
+- **FusionAI is EXPOSED: no auth, no per-user/IP rate limit.**
+  Cost is $0 today because only free tiers are wired and no card is
+  linked — but the endpoints are open, so it becomes a real money
+  leak the moment a card is linked. Any future paid tier or linked
+  card MUST land with auth + per-user/IP rate limiting first.
+  (Product-ideas finding, Nov 21, 2026.)
+
+## Pending / unresolved — not proven good
+
+- **Talk-only rollout status is conflicted — do not silently
+  resolve.** The Dec 2 record says Talk-only Genie is DONE + LIVE
+  (commit `ab7221d`, pushed to main). A separate Dec 2 note holds it
+  under a review condition: do not enable it until the FusionAI core
+  proves better than using the models directly. The rollout brief
+  also described it as blocked / uncommitted in
+  `~/workspace/fusionai-rebuild`; checked Dec 3, that directory is
+  clean at the same HEAD (`335d1cf`) — no uncommitted work was found
+  there. The go-ahead question stays open until the user decides.
+- **Real voice on his phone is unproven.** Genie was verified with a
+  stubbed transport + fake token. The Live path against the real key,
+  mic capture, voice naturalness, and latency are **[phone test]**.
+- **User's word Dec 2:** "will come back to fusion AI later.. for
+  now genie is ok" — no further FusionAI work is queued until he
+  returns to it.
+
+## Phone-test items (never claim verified without his phone)
+
+- Genie Talk: real voice, Live path against the real key, latency and
+  naturalness on his phone.
+- Docs studio end-to-end on his phone: upload → edit → preview →
+  accept → download (PDF / DOCX / XLSX).
+- 390px layout and mode switcher on his phone (desktop Playwright
+  covers 390px width only as a smoke check).
+
+## Process rule (user, Dec 3, 2026 — cross-product rollout)
+
+New fixes must never compromise the basics. Regression test cases run
+after EACH fix or any update to hold the good aspects above. The
+suite is the gate: **no fix or update ships unless the regression
+suite is green.**
+
+- Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
+  `tests/regression.spec.ts`) against a local production build.
+- Live smoke check after every deploy: `node scripts/smoke-live.mjs`
+  (homepage 200, both modes present, Genie token route configured).
+- Phone-test items above are checked by him, on his phone, and only
+  then marked verified.
