@@ -151,3 +151,108 @@ test("390px: landing has no horizontal overflow", async ({ page }) => {
   );
   expect(overflow).toBe(0);
 });
+
+// --- DocketCA benchmark (Dec 5, 2026): every label legible at 390px,
+// nothing clipped, smooth transitions -------------------------------
+
+test("390px chat: prompt form never covers a model card; Ask button clears the Genie FAB", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Get started" }).click();
+  await page.waitForSelector(".picker");
+  const m = await page.evaluate(() => {
+    const form = document
+      .querySelector(".prompt-form")!
+      .getBoundingClientRect();
+    const cards = [...document.querySelectorAll(".model-card")].map((c) =>
+      c.getBoundingClientRect(),
+    );
+    const ask = document
+      .querySelector(".prompt-form button")!
+      .getBoundingClientRect();
+    const fab = document
+      .querySelector('[data-testid="genie-button"]')!
+      .getBoundingClientRect();
+    const overlap = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return {
+      coveredCards: cards.filter((c) => overlap(form, c)).length,
+      askCoveredByFab: overlap(ask, fab),
+    };
+  });
+  // The (mobile, in-flow) prompt form must not hide any picker card,
+  // and the fixed Genie pill must not sit on the Ask button.
+  expect(m.coveredCards).toBe(0);
+  expect(m.askCoveredByFab).toBe(false);
+});
+
+test("390px docs: toast never slides under the Genie FAB", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page
+    .locator(".mode-switcher")
+    .getByRole("tab", { name: /Docs/i })
+    .click();
+  await page.getByRole("button", { name: "Get started" }).click();
+  await page.waitForSelector(".docs-studio");
+  await page
+    .locator('input[type="file"][accept*=".docx"]')
+    .setInputFiles("test-docs/test.docx");
+  await page.waitForSelector(".docs-toast", { timeout: 30000 });
+  const overlap = await page.evaluate(() => {
+    const toast = document.querySelector(".docs-toast")!.getBoundingClientRect();
+    const fab = document
+      .querySelector('[data-testid="genie-button"]')!
+      .getBoundingClientRect();
+    return (
+      toast.left < fab.right &&
+      toast.right > fab.left &&
+      toast.top < fab.bottom &&
+      toast.bottom > fab.top
+    );
+  });
+  expect(overlap).toBe(false);
+});
+
+test("genie: FAB hides while the panel is open, returns on close", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("genie-button").click();
+  await expect(page.getByTestId("genie-panel")).toBeVisible();
+  await expect(page.getByTestId("genie-button")).toHaveCount(0);
+  await page.getByRole("button", { name: /close/i }).first().click();
+  await expect(page.getByTestId("genie-panel")).toHaveCount(0);
+  await expect(page.getByTestId("genie-button")).toBeVisible();
+});
+
+test("transitions: mode switch and docs steps animate (view-in)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const heroAnim = await page.evaluate(
+    () => getComputedStyle(document.querySelector(".hero")!).animationName,
+  );
+  expect(heroAnim).toContain("view-in");
+  await page.getByRole("button", { name: "Get started" }).click();
+  const layoutAnim = await page.evaluate(
+    () => getComputedStyle(document.querySelector(".layout")!).animationName,
+  );
+  expect(layoutAnim).toContain("view-in");
+  // Docs carousel: each step remounts with the same entrance animation.
+  await page.getByRole("button", { name: /Home/ }).click();
+  await page
+    .locator(".mode-switcher")
+    .getByRole("tab", { name: /Docs/i })
+    .click();
+  await page.getByRole("button", { name: "Get started" }).click();
+  await page.waitForSelector(".docs-studio");
+  const stepAnim = await page.evaluate(
+    () => getComputedStyle(document.querySelector(".docs-step")!).animationName,
+  );
+  expect(stepAnim).toContain("view-in");
+});

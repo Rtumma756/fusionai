@@ -673,15 +673,20 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
 
   return (
     <>
-      <button
-        type="button"
-        className={styles.fab}
-        onClick={openPanel}
-        aria-label="Talk to Genie for help"
-        data-testid="genie-button"
-      >
-        Genie
-      </button>
+      {/* The FAB hides while the panel is open: the panel has its own
+          close button, and the pill would otherwise sit underneath it
+          covering page content. */}
+      {!open && (
+        <button
+          type="button"
+          className={styles.fab}
+          onClick={openPanel}
+          aria-label="Talk to Genie for help"
+          data-testid="genie-button"
+        >
+          Genie
+        </button>
+      )}
       {open && (
         <section
           className={styles.panel}

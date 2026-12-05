@@ -6,7 +6,7 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 3, 2026.
+Last updated: Dec 5, 2026.
 Live: https://ai-fiesta-prototype.vercel.app
 Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
 
@@ -15,6 +15,31 @@ Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
 1. **Free now, no billing, no accounts, no database.** No paywall, no
    sign-up, no server-side storage of documents or chats. Free tiers
    only; never link a card to the demo project.
+2. **Dashboard quality benchmark (user, Dec 5, 2026) — the ChatGPT
+   "Matter financial intelligence" dashboard is the bar for every
+   screen, dashboard, report and transition in this app, not just
+   DocketCA** (see `~/workspace/docketca/DOCKETCA-MATTER-PAGE-REVIEW.md`
+   and `~/workspace/docketca/DOCKETCA-FINANCIAL-INTELLIGENCE.md`):
+   clean typography and hierarchy, generous spacing, restrained colour
+   (one accent + muted neutrals, colour never the only signal), a
+   visible value on every bar/segment, axes with units, every label
+   fully legible at 390px (no truncated labels, no dropped labels, no
+   clipped pills, no overflow), every figure computed live from the
+   underlying data (never hard-coded showcase numbers), smooth
+   transitions between screens and states. Audit with
+   `scripts/audit-ui.mjs` (Playwright renders every screen at 390px
+   and 1280px, screenshots to `/tmp/fusionai-audit/`). Gaps found and
+   fixed Dec 5, 2026: the sticky mobile prompt form covered the Gemma
+   provider line and the whole Mistral card at first paint (form is
+   now in-flow on ≤640px); Docs toasts slid under the Genie FAB
+   (toasts now sit at bottom 76px); the Genie FAB stayed visible
+   under its own open panel (FAB hides while the panel is open);
+   the Docs disclaimer was washed out over the photo (darker
+   on-photo muted colour); mode switches and Docs steps swapped
+   instantly (0.25s fade + rise, `prefers-reduced-motion` respected).
+   Figures already live-derived before the audit: token meter, section
+   char/token counts, words/cells changed, pending counts, "N of 3
+   selected" — all computed from state, none hard-coded.
 2. **Keep both modes.** Chat playground AND Docs studio, with a mode
    switcher. (User-approved Nov 29, 2026, 09:23 EST — "KEEP BOTH
    MODES".)

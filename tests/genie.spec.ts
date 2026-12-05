@@ -176,7 +176,9 @@ test("genie-ask route: bad body 400; no keys configured 503", async ({ request }
 });
 
 test.use({
-  baseURL: "http://localhost:3000",
+  // Same env-overridable port as playwright.config.ts (default 3000;
+  // set FUSIONAI_TEST_PORT when 3000 is taken by another app's server).
+  baseURL: `http://localhost:${process.env.FUSIONAI_TEST_PORT ?? "3000"}`,
   launchOptions: {
     args: [
       "--use-fake-ui-for-media-stream",
