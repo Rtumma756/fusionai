@@ -190,6 +190,9 @@ suite is green.**
 
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
   `tests/regression.spec.ts`) against a local production build.
+  Dec 5, 2026: **33/33 green** (19 genie + 14 regression, incl. 4
+  DocketCA-benchmark tests). If port 3000 is taken by another app's
+  server, run `FUSIONAI_TEST_PORT=3100 npm test`.
 - Live smoke check after every deploy: `node scripts/smoke-live.mjs`
   (homepage 200, both modes present, Genie token route configured).
 - Phone-test items above are checked by him, on his phone, and only
