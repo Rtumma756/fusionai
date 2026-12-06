@@ -5,6 +5,11 @@ pick up to 3 free AI models, send one prompt, and watch their answers stream
 side by side. One model's failure (e.g. a 429 rate limit) never kills the
 other columns — each column has its own retry button.
 
+**Front door:** the root URL (`/`) is a landing page — hero, how it works
+in 3 steps, feature cards, free note — with a "Launch app" button that
+opens the app itself at **`/app`** (unchanged: Chat + Docs modes, mode
+switcher, Talk-only Genie).
+
 > **Note:** AI Fiesta itself is a *paid* product ($12/mo Basic) built on
 > premium models (GPT, Claude, Grok). This prototype is free because it uses
 > genuinely free-tier models instead — see the model table below.

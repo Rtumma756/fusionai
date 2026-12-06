@@ -191,7 +191,7 @@ test.use({
 const TALK_MARKER = "TALK-TRANSCRIPT-MARKER-7Q3";
 
 async function openGenie(page: Page) {
-  await page.goto("/");
+  await page.goto("/app");
   await page.getByTestId("genie-button").click();
   await expect(page.getByTestId("genie-panel")).toBeVisible();
 }

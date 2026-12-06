@@ -25,6 +25,10 @@ const html = await home.text();
 check("homepage names FusionAI", html.includes("FusionAI"));
 check("homepage offers Chat mode", /Chat/.test(html));
 check("homepage offers Docs mode", /Docs/.test(html));
+check("homepage links Launch app to /app", html.includes('href="/app"'));
+
+const app = await fetch(`${LIVE}/app`, { redirect: "follow" });
+check("app page returns 200", app.status === 200, `HTTP ${app.status}`);
 
 try {
   const token = await fetch(`${LIVE}/api/genie-live-token`);

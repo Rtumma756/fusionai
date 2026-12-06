@@ -55,6 +55,30 @@ Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
 6. **Limits are enforced, not suggested.** Max 3 models per prompt,
    4,000 prompt characters, 512 max output tokens, 25 MB upload cap.
 
+## Proven good — landing page (front door)
+
+Live Dec 6, 2026: the root URL is a W6 landing page
+(`~/workspace/design-templates/TEMPLATES.md` pattern W6; Saasbright /
+AppDrop section order). The app itself moved unchanged to **`/app`** —
+its welcome screen, mode switcher, Chat/Docs, Genie and entry flow are
+exactly as they were; the only new step is the landing page in front.
+
+1. **Hero:** "Ask once. Compare free AI answers side by side." + one
+   line of value + "Launch app" (→ `/app`, one click) and "How it
+   works" anchor. Fan-out diagram uses the first 3 registry models.
+2. **How it works in 3 steps:** Pick Chat or Docs → Ask once / upload
+   → Compare answers / preview edits & download.
+3. **Feature cards (6, short):** side-by-side compare, per-model
+   isolation, preview-first Docs edits, Talk-only Genie, private by
+   design, free.
+4. **Free note:** "Free — no billing, no paywall" band + "Free · No
+   account · No card" badge; closing CTA repeats "Launch app".
+5. **Figures are derived, not hard-coded:** model names from
+   `CHAT_MODELS`, "up to 3 per prompt" from
+   `MAX_MODELS_PER_PROMPT`, "25 MB" from `MAX_FILE_BYTES`.
+6. **Mobile-fit:** 390px no-overflow test; entrance is a 0.4s
+   fade + rise, disabled for `prefers-reduced-motion`.
+
 ## Proven good — chat playground
 
 1. **Fan-out to up to 3 free models, side by side.** Gemini 3.5
@@ -190,10 +214,11 @@ suite is green.**
 
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
   `tests/regression.spec.ts`) against a local production build.
-  Dec 5, 2026: **33/33 green** (19 genie + 14 regression, incl. 4
-  DocketCA-benchmark tests). If port 3000 is taken by another app's
+  Dec 6, 2026: **34/34 green** (19 genie + 15 regression, incl. the
+  new landing-page test; was 33/33 Dec 5). If port 3000 is taken by another app's
   server, run `FUSIONAI_TEST_PORT=3100 npm test`.
 - Live smoke check after every deploy: `node scripts/smoke-live.mjs`
-  (homepage 200, both modes present, Genie token route configured).
+  (homepage 200, both modes present, Launch app links to `/app`,
+  `/app` 200, Genie token route configured).
 - Phone-test items above are checked by him, on his phone, and only
   then marked verified.

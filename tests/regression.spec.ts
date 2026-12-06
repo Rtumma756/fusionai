@@ -111,12 +111,52 @@ test("api/genie-live-token: reports unconfigured without a key (local build)", a
   expect(await get.json()).toEqual({ configured: false });
 });
 
-// --- Homepage + mode switcher (both modes kept) --------------------------
+// --- Landing page (front door at /) + app page (/app) --------------------
 
-test("homepage: loads 200, both modes offered, mode switcher works", async ({
+test("landing: hero renders, Launch app opens the app at /app", async ({
   page,
 }) => {
   const res = await page.goto("/");
+  expect(res?.status()).toBe(200);
+  // Nav brand (a span, not a heading — the page's one h1 is the hero
+  // headline below).
+  await expect(page.locator(".landing-brand")).toHaveText("FusionAI");
+  await expect(
+    page.getByRole("heading", {
+      name: /Ask once\. Compare free AI answers side by side\./,
+    }),
+  ).toBeVisible();
+  // Free note + proof strip (figures derived from the registry).
+  // The same "Free · No account · No card" line also closes the page,
+  // so assert on the hero badge, not a bare text match.
+  await expect(page.locator(".landing-badge")).toHaveText(
+    "Free · No account · No card",
+  );
+  await expect(page.getByText(/documents up to 25 MB/)).toBeVisible();
+  // How it works in 3 steps, feature cards, closing CTA.
+  await expect(
+    page.getByRole("heading", { name: "How it works" }),
+  ).toBeVisible();
+  await expect(page.locator(".landing-step")).toHaveCount(3);
+  await expect(page.locator(".landing-card")).toHaveCount(6);
+  await expect(
+    page.getByRole("heading", { name: /Free — no billing, no paywall\./ }),
+  ).toBeVisible();
+  // The hero CTA opens the app itself, one click away.
+  await page
+    .locator(".landing-hero")
+    .getByRole("link", { name: "Launch app" })
+    .click();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(
+    page.getByText(/Ask once, compare answers from free AI models/),
+  ).toBeVisible();
+});
+
+test("app page: loads 200, both modes offered, mode switcher works", async ({
+  page,
+}) => {
+  const res = await page.goto("/app");
   expect(res?.status()).toBe(200);
   await expect(page.getByRole("heading", { name: /FusionAI/ })).toBeVisible();
   // Mode switcher: Chat and Docs tabs.
@@ -159,7 +199,7 @@ test("390px chat: prompt form never covers a model card; Ask button clears the G
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/app");
   await page.getByRole("button", { name: "Get started" }).click();
   await page.waitForSelector(".picker");
   const m = await page.evaluate(() => {
@@ -192,7 +232,7 @@ test("390px docs: toast never slides under the Genie FAB", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/app");
   await page
     .locator(".mode-switcher")
     .getByRole("tab", { name: /Docs/i })
@@ -221,7 +261,7 @@ test("390px docs: toast never slides under the Genie FAB", async ({
 test("genie: FAB hides while the panel is open, returns on close", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/app");
   await page.getByTestId("genie-button").click();
   await expect(page.getByTestId("genie-panel")).toBeVisible();
   await expect(page.getByTestId("genie-button")).toHaveCount(0);
@@ -233,7 +273,7 @@ test("genie: FAB hides while the panel is open, returns on close", async ({
 test("transitions: mode switch and docs steps animate (view-in)", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/app");
   const heroAnim = await page.evaluate(
     () => getComputedStyle(document.querySelector(".hero")!).animationName,
   );
