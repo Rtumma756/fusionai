@@ -500,9 +500,13 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     const ctx = getCtx();
     const snapshot = buildLiveSnapshot(ctx);
     const instruction = buildLiveSystemInstruction(snapshot);
-    const fetchToken = async () => {
+    const fetchToken = async (model: string) => {
       try {
-        const res = await fetch("/api/genie-live-token", { method: "POST" });
+        const res = await fetch("/api/genie-live-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model }),
+        });
         if (res.status === 503) return { error: "no-key" };
         if (res.status === 429) return { error: "rate-limited" };
         if (!res.ok) return { error: "unavailable" };
