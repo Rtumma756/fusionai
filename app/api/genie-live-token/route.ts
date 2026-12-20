@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
+import {
+  BODY_LIMITS,
+  checkSameOrigin,
+  guardResponse,
+  readJsonBody,
+} from "@/lib/request-guard";
 
 /**
  * POST /api/genie-live-token — mint a short-lived ephemeral token for
@@ -57,6 +63,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Per-IP burst limit (no accounts by design): minting tokens is
   // bounded even though the demo stays open. 429 is honest and the
   // client already falls back to browser voice on it.
+  const originFailure = checkSameOrigin(req);
+  if (originFailure) return guardResponse(originFailure, "code");
   const limit = checkRateLimit(req, "genie-live-token");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
@@ -65,12 +73,17 @@ export async function POST(req: Request): Promise<NextResponse> {
     });
   }
   let model = LIVE_MODEL;
-  try {
-    const body = (await req.json()) as { model?: unknown } | null;
-    if (body && typeof body.model === "string" && body.model) model = body.model;
-  } catch {
-    /* no body — default to the primary model */
+  const parsed = await readJsonBody<{ model?: unknown } | null>(
+    req,
+    BODY_LIMITS["genie-live-token"],
+  );
+  if (!parsed.ok && parsed.reason !== "invalid_json") {
+    return guardResponse(parsed, "code");
   }
+  if (parsed.ok && parsed.body && typeof parsed.body.model === "string" && parsed.body.model) {
+    model = parsed.body.model;
+  }
+  /* empty/invalid body — default to the primary model, as before */
   if (!ALLOWED_LIVE_MODELS.has(model)) {
     return NextResponse.json(
       { error: "model_not_allowed", reason: "model_not_allowed" },

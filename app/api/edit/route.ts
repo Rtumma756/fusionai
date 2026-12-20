@@ -9,6 +9,12 @@ import { estimateTokens } from "@/lib/docs/tokens";
 import { MAX_SECTION_CHARS } from "@/lib/docs/sectioning";
 import { EDIT_SYSTEM_PROMPT, buildEditPrompt } from "@/lib/docs/edit-prompt";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import {
+  BODY_LIMITS,
+  checkSameOrigin,
+  guardResponse,
+  readJsonBody,
+} from "@/lib/request-guard";
 
 export const maxDuration = 60;
 
@@ -48,15 +54,14 @@ function errorResponse(status: number, message: string) {
 export async function POST(req: Request) {
   // Per-IP burst limit (no accounts by design): refuse with an honest
   // 429 before any provider/quota spend. Normal use is far below this.
+  const originFailure = checkSameOrigin(req);
+  if (originFailure) return guardResponse(originFailure, "sentence");
   const limit = checkRateLimit(req, "edit");
   if (!limit.allowed) return rateLimitResponse(limit);
 
-  let body: EditRequestBody;
-  try {
-    body = (await req.json()) as EditRequestBody;
-  } catch {
-    return errorResponse(400, "Request body must be valid JSON.");
-  }
+  const parsed = await readJsonBody<EditRequestBody>(req, BODY_LIMITS.edit);
+  if (!parsed.ok) return guardResponse(parsed, "sentence");
+  const body = (parsed.body ?? {}) as EditRequestBody;
 
   const { sectionText, instruction, docKind } = body;
 

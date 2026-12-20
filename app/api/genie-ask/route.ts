@@ -4,6 +4,12 @@ import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
 import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
 import {
+  BODY_LIMITS,
+  checkSameOrigin,
+  guardResponse,
+  readJsonBody,
+} from "@/lib/request-guard";
+import {
   GENIE_ASK_MAX_QUESTION_CHARS,
   answersAgree,
   buildConsolidationPrompt,
@@ -70,6 +76,8 @@ export async function POST(req: Request): Promise<NextResponse> {
   // Per-IP burst limit (no accounts by design): each ask fans out to
   // several models, so bursts from one IP are refused with an honest
   // 429 before any model call. Normal Talk use is far below this.
+  const originFailure = checkSameOrigin(req);
+  if (originFailure) return guardResponse(originFailure, "sentence");
   const limit = checkRateLimit(req, "genie-ask");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
@@ -77,15 +85,9 @@ export async function POST(req: Request): Promise<NextResponse> {
       headers: { "Retry-After": String(limit.retryAfterSeconds) },
     });
   }
-  let body: AskBody;
-  try {
-    body = (await req.json()) as AskBody;
-  } catch {
-    return NextResponse.json(
-      { error: "Request body must be valid JSON." },
-      { status: 400 },
-    );
-  }
+  const parsedBody = await readJsonBody<AskBody>(req, BODY_LIMITS["genie-ask"]);
+  if (!parsedBody.ok) return guardResponse(parsedBody, "sentence");
+  const body = (parsedBody.body ?? {}) as AskBody;
   const question = typeof body.question === "string" ? body.question.trim() : "";
   if (!question) {
     return NextResponse.json(

@@ -226,8 +226,10 @@ export default function ChatPlayground() {
           <details className="sidebar-more">
             <summary>Learn more</summary>
             <p>
-              Limits apply and answers may be rate-limited. Free tiers may
-              use prompts for training.
+              Limits apply and answers may be rate-limited: each visitor
+              gets a per-minute fair-use allowance, but it is not a
+              guaranteed global cap — free tiers can still run out.
+              Free tiers may use prompts for training.
             </p>
           </details>
         </aside>

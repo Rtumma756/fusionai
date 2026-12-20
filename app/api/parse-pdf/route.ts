@@ -5,6 +5,7 @@ import {
 } from "@/lib/adobe";
 import { splitIntoSections } from "@/lib/docs/sectioning";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { guardMultipartRequest, guardResponse } from "@/lib/request-guard";
 
 export const maxDuration = 60;
 
@@ -21,6 +22,8 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   // Per-IP burst limit (no accounts by design): refuse with an honest
   // 429 before any provider/quota spend. Normal use is far below this.
+  const guardFailure = guardMultipartRequest(req);
+  if (guardFailure) return guardResponse(guardFailure, "sentence");
   const limit = checkRateLimit(req, "parse-pdf");
   if (!limit.allowed) return rateLimitResponse(limit);
 

@@ -6,8 +6,9 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 19, 2026 (rate limits extended to Chat/Docs routes;
-iOS push-to-talk + Genie rate-limit slice before it —
+Last updated: Dec 20, 2026 (request-guard slice: same-origin checks,
+bounded bodies, chat-history budget, security headers, honest
+fair-use copy; Dec 19 rate limits + iOS push-to-talk before it —
 Preview only, NOT promoted to production; production below is
 unchanged until a separate promotion approval).
 Live: https://ai-fiesta-prototype.vercel.app
@@ -195,6 +196,24 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     10/min/IP; those clients surface `error` verbatim, so their 429
     is a plain sentence + `reason:"rate_limited"` + `Retry-After`,
     refused before any provider/quota spend.
+12. **Request guards (Dec 20, 2026 slice, Preview only).** All 7 API
+    routes refuse cross-origin browser POSTs (403 `cross_origin`;
+    no-Origin clients pass and stay bounded by the limiter — never
+    claim otherwise), JSON bodies are byte-capped *while reading*
+    (chat 256 KB, edit 128 KB, genie-ask 64 KB, genie-tts 32 KB,
+    token 4 KB; multipart declared-size cap 4.5 MB) with honest
+    413s, and /api/chat trims history to a 32,000-char total budget
+    (oldest turns dropped, newest kept) so oversized "history"
+    cannot burn provider tokens. Security headers on every
+    response (nosniff, SAMEORIGIN framing, strict referrer,
+    microphone=(self), camera/geolocation/payment off). No CSP yet
+    — needs its own nonce/hash design, not 'unsafe-inline' theatre.
+    Honest copy: per-visitor fair-use allowance, explicitly not a
+    guaranteed global cap (landing, Chat sidebar, Genie limits
+    answer). Auth + shared-limiter design (not built, no
+    provisioning): `docs/auth-and-shared-limiter-design.md` —
+    verified Dec 20 the project has NO KV/Upstash/DB env, only the
+    three free provider keys.
 11. **Live model allowlist (Dec 19, 2026 slice, Preview only).**
     Gemini 4 Live primary with seamless gemini-3.8-live fallback
     (same voice "Kore"); the token route mints ONLY for those two
@@ -210,10 +229,16 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   cold start/redeploy, and is not shared across instances — it
   blunts one IP's burst, it is not a global cap. All seven API
   routes now carry the per-IP limiter (item 10), but there is still
-  no auth and no shared/distributed cap. Any future paid tier or linked card
-  MUST land with auth + a shared/distributed limiter first.
-  (Product-ideas finding, Nov 21, 2026; narrowed, not closed,
-  Dec 19, 2026.)
+  no auth and no shared/distributed cap. Dec 20 request guards
+  (item 12) close cross-site browser abuse and unbounded-body /
+  history token burn, but a non-browser client is still bounded
+  only by the per-instance limiter. Any future paid tier or linked card
+  MUST land with auth + a shared/distributed limiter first
+  (design: `docs/auth-and-shared-limiter-design.md`; provisioning
+  a free Upstash/KV store is Rakesh's decision — none exists in
+  the project today, verified Dec 20, 2026).
+  (Product-ideas finding, Nov 21, 2026; narrowed Dec 19–20, 2026,
+  not closed.)
 
 ## Pending / unresolved — not proven good
 
@@ -257,6 +282,7 @@ suite is green.**
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
   `tests/regression.spec.ts` + `tests/genie-ios-rate-limit.spec.ts`)
   against a local production build.
+  Dec 20, 2026: request-guard suite added (`tests/request-guard.spec.ts`);
   Dec 19, 2026: **50/50 green** (19 genie + 15 regression + 16
   iOS/rate-limit incl. 4 Chat/Docs burst tests; was 46/46 earlier Dec 19), plus `npx tsc --noEmit` clean
   and `npm run build` passing. One docs-toast overlap test flaked

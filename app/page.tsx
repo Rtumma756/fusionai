@@ -175,7 +175,10 @@ export default function Landing() {
           <h2>Free — no billing, no paywall.</h2>
           <p>
             Free tiers only. No account, no card, no capped free minutes.
-            Your documents stay in your browser.
+            Your documents stay in your browser. Fair-use limits apply
+            per visitor, so a busy free tier can still run out for the
+            day — when it does, the app says so plainly instead of
+            pretending.
           </p>
         </section>
 

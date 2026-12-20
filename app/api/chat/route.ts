@@ -5,6 +5,13 @@ import {
   resolveModel,
 } from "@/lib/providers";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import {
+  BODY_LIMITS,
+  checkSameOrigin,
+  guardResponse,
+  readJsonBody,
+  trimHistoryToCharBudget,
+} from "@/lib/request-guard";
 
 export const maxDuration = 30;
 
@@ -45,15 +52,14 @@ function errorResponse(
 export async function POST(req: Request) {
   // Per-IP burst limit (no accounts by design): refuse with an honest
   // 429 before any provider/quota spend. Normal use is far below this.
+  const originFailure = checkSameOrigin(req);
+  if (originFailure) return guardResponse(originFailure, "sentence");
   const limit = checkRateLimit(req, "chat");
   if (!limit.allowed) return rateLimitResponse(limit);
 
-  let body: ChatRequestBody;
-  try {
-    body = (await req.json()) as ChatRequestBody;
-  } catch {
-    return errorResponse(400, "Request body must be valid JSON.");
-  }
+  const parsed = await readJsonBody<ChatRequestBody>(req, BODY_LIMITS.chat);
+  if (!parsed.ok) return guardResponse(parsed, "sentence");
+  const body = (parsed.body ?? {}) as ChatRequestBody;
 
   const { messages, modelId } = body;
 
@@ -98,7 +104,11 @@ export async function POST(req: Request) {
 
   try {
     // Send only the most recent turns to each model (history truncation).
-    const recentMessages = messages.slice(-MAX_HISTORY_TURNS * 2);
+    // Recent window, additionally trimmed to a total text budget so
+    // oversized "history" cannot be used for provider token burn.
+    const recentMessages = trimHistoryToCharBudget(
+      messages.slice(-MAX_HISTORY_TURNS * 2),
+    );
     const result = streamText({
       model,
       messages: await convertToModelMessages(recentMessages),

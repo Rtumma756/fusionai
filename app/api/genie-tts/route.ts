@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
+import {
+  BODY_LIMITS,
+  checkSameOrigin,
+  guardResponse,
+  readJsonBody,
+} from "@/lib/request-guard";
 
 /**
  * POST /api/genie-tts — cloud voice for Genie Hear reply / Talk replies
@@ -50,6 +56,8 @@ function findAudio(data: unknown): string | null {
 export async function POST(req: Request): Promise<NextResponse> {
   // Per-IP burst limit (no accounts by design) — same key, same
   // exposure as the other Genie routes.
+  const originFailure = checkSameOrigin(req);
+  if (originFailure) return guardResponse(originFailure, "code");
   const limit = checkRateLimit(req, "genie-tts");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
@@ -57,12 +65,13 @@ export async function POST(req: Request): Promise<NextResponse> {
       headers: { "Retry-After": String(limit.retryAfterSeconds) },
     });
   }
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "bad_request", reason: "invalid_json" }, { status: 400 });
+  const parsed = await readJsonBody<unknown>(req, BODY_LIMITS["genie-tts"]);
+  if (!parsed.ok) {
+    return parsed.reason === "invalid_json"
+      ? NextResponse.json({ error: "bad_request", reason: "invalid_json" }, { status: 400 })
+      : guardResponse(parsed, "code");
   }
+  const body = parsed.body;
   const text =
     body && typeof body === "object" && "text" in body
       ? (body as { text?: unknown }).text
