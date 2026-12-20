@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
@@ -13,6 +14,11 @@ export const maxDuration = 60;
  * configured; the app works fine without it.
  */
 export async function POST(req: Request) {
+  // Per-IP burst limit (no accounts by design): refuse with an honest
+  // 429 before any provider/quota spend. Normal use is far below this.
+  const limit = checkRateLimit(req, "convert");
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   const gotenbergUrl = process.env.GOTENBERG_URL;
   const gotenbergUser = process.env.GOTENBERG_USER;
   const gotenbergPassword = process.env.GOTENBERG_PASSWORD;

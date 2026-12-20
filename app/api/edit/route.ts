@@ -8,6 +8,7 @@ import { getModelById, EDIT_FALLBACK_ORDER } from "@/lib/models";
 import { estimateTokens } from "@/lib/docs/tokens";
 import { MAX_SECTION_CHARS } from "@/lib/docs/sectioning";
 import { EDIT_SYSTEM_PROMPT, buildEditPrompt } from "@/lib/docs/edit-prompt";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
@@ -45,6 +46,11 @@ function errorResponse(status: number, message: string) {
 }
 
 export async function POST(req: Request) {
+  // Per-IP burst limit (no accounts by design): refuse with an honest
+  // 429 before any provider/quota spend. Normal use is far below this.
+  const limit = checkRateLimit(req, "edit");
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   let body: EditRequestBody;
   try {
     body = (await req.json()) as EditRequestBody;

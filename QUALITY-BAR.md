@@ -6,7 +6,8 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 19, 2026 (iOS push-to-talk + rate-limit slice —
+Last updated: Dec 19, 2026 (rate limits extended to Chat/Docs routes;
+iOS push-to-talk + Genie rate-limit slice before it —
 Preview only, NOT promoted to production; production below is
 unchanged until a separate promotion approval).
 Live: https://ai-fiesta-prototype.vercel.app
@@ -187,7 +188,13 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     wall (demo stays open): `/api/genie-live-token` and
     `/api/genie-ask` 15/min/IP, `/api/genie-tts` 30/min/IP; honest
     429 `{error:"rate_limited"}` + `Retry-After`, refused requests
-    do not extend the wait, other IPs unaffected.
+    do not extend the wait, other IPs unaffected. Extended Dec 19
+    (follow-on, Preview only) to the Chat/Docs routes: `/api/chat`
+    30/min/IP (one prompt fans out to ≤3 columns = 10 prompts/min),
+    `/api/edit` 15/min/IP, `/api/convert` + `/api/parse-pdf`
+    10/min/IP; those clients surface `error` verbatim, so their 429
+    is a plain sentence + `reason:"rate_limited"` + `Retry-After`,
+    refused before any provider/quota spend.
 11. **Live model allowlist (Dec 19, 2026 slice, Preview only).**
     Gemini 4 Live primary with seamless gemini-3.8-live fallback
     (same voice "Kore"); the token route mints ONLY for those two
@@ -201,9 +208,9 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   bounds bursts on the Genie routes with an in-memory per-IP limiter
   (item 10 above), but that state is per server instance, resets on
   cold start/redeploy, and is not shared across instances — it
-  blunts one IP's burst, it is not a global cap. The Chat/Docs
-  routes (`/api/chat`, `/api/edit`, `/api/convert`, `/api/parse-pdf`)
-  still have no rate limit. Any future paid tier or linked card
+  blunts one IP's burst, it is not a global cap. All seven API
+  routes now carry the per-IP limiter (item 10), but there is still
+  no auth and no shared/distributed cap. Any future paid tier or linked card
   MUST land with auth + a shared/distributed limiter first.
   (Product-ideas finding, Nov 21, 2026; narrowed, not closed,
   Dec 19, 2026.)
@@ -250,8 +257,8 @@ suite is green.**
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
   `tests/regression.spec.ts` + `tests/genie-ios-rate-limit.spec.ts`)
   against a local production build.
-  Dec 19, 2026: **46/46 green** (19 genie + 15 regression + 12
-  iOS/rate-limit; was 34/34 Dec 6), plus `npx tsc --noEmit` clean
+  Dec 19, 2026: **50/50 green** (19 genie + 15 regression + 16
+  iOS/rate-limit incl. 4 Chat/Docs burst tests; was 46/46 earlier Dec 19), plus `npx tsc --noEmit` clean
   and `npm run build` passing. One docs-toast overlap test flaked
   once in a full run and passed alone and in the rerun — watch it.
   If port 3000 is taken by another app's server, run

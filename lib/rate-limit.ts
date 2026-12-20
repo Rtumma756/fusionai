@@ -22,14 +22,27 @@ export interface RateLimitRule {
   windowMs: number;
 }
 
-export const GENIE_RATE_LIMITS: Record<string, RateLimitRule> = {
+export const RATE_LIMITS: Record<string, RateLimitRule> = {
   // Minting a Live token: start + model fallback + reconnects.
   "genie-live-token": { limit: 15, windowMs: 60_000 },
   // Each ask fans out to up to 3 models + a consolidation call.
   "genie-ask": { limit: 15, windowMs: 60_000 },
   // Cloud TTS fallback when the device has no English voice.
   "genie-tts": { limit: 30, windowMs: 60_000 },
+  // One prompt fans out to at most MAX_MODELS_PER_PROMPT (3) columns,
+  // so 30/min still allows 10 full prompts a minute.
+  chat: { limit: 30, windowMs: 60_000 },
+  // One edit can walk a long provider cascade; normal editing is
+  // a section at a time, far below 15/min.
+  edit: { limit: 15, windowMs: 60_000 },
+  // File fallbacks only fire when the browser parser fails; both
+  // spend scarce free quota (Gotenberg / Adobe monthly cap).
+  convert: { limit: 10, windowMs: 60_000 },
+  "parse-pdf": { limit: 10, windowMs: 60_000 },
 };
+
+/** Back-compat alias (Genie slice name). */
+export const GENIE_RATE_LIMITS = RATE_LIMITS;
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -84,7 +97,7 @@ export function clientIp(headers: Headers): string {
 export function checkRateLimit(
   req: Request,
   bucket: string,
-  rule: RateLimitRule = GENIE_RATE_LIMITS[bucket] ?? { limit: 15, windowMs: 60_000 },
+  rule: RateLimitRule = RATE_LIMITS[bucket] ?? { limit: 15, windowMs: 60_000 },
   now: number = Date.now(),
 ): RateLimitResult {
   if (store.size > MAX_TRACKED_KEYS) sweep(now, rule.windowMs);
@@ -120,3 +133,26 @@ export function rateLimitBody(result: RateLimitResult): {
     retryAfterSeconds: result.retryAfterSeconds,
   };
 }
+
+/**
+ * 429 for the Chat/Docs routes, whose clients surface `error` verbatim
+ * to the user — so it is a plain sentence, not a code. Same
+ * Retry-After contract as the Genie routes.
+ */
+export function rateLimitResponse(result: RateLimitResult): Response {
+  return new Response(
+    JSON.stringify({
+      error: `Too many requests — wait ${result.retryAfterSeconds}s and retry.`,
+      reason: "rate_limited",
+      retryAfterSeconds: result.retryAfterSeconds,
+    }),
+    {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": String(result.retryAfterSeconds),
+      },
+    },
+  );
+}
+

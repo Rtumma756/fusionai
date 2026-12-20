@@ -485,3 +485,37 @@ test("token route: only allowlisted Live models may be minted (gemini-4 primary,
     expect((await res.json()).error).toBe("not_configured");
   }
 });
+
+/* Chat/Docs routes (Dec 19 follow-on): same limiter, plain-sentence
+ * 429 because those clients surface `error` verbatim. Invalid bodies
+ * are counted but never reach a provider, so no quota is spent. */
+for (const route of ["chat", "edit", "convert", "parse-pdf"] as const) {
+  test(`rate limit: /api/${route} bursts get an honest 429 with Retry-After`, async ({
+    request,
+  }) => {
+    const ip = uniqueIp();
+    const { limit } = GENIE_RATE_LIMITS[route];
+    for (let i = 0; i < limit; i++) {
+      const res = await request.post(`/api/${route}`, {
+        headers: { "x-forwarded-for": ip },
+        data: {},
+      });
+      expect(res.status()).not.toBe(429);
+    }
+    const refused = await request.post(`/api/${route}`, {
+      headers: { "x-forwarded-for": ip },
+      data: {},
+    });
+    expect(refused.status()).toBe(429);
+    const body = await refused.json();
+    expect(body.reason).toBe("rate_limited");
+    expect(body.error).toContain("Too many requests");
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(Number(refused.headers()["retry-after"])).toBeGreaterThan(0);
+    const other = await request.post(`/api/${route}`, {
+      headers: { "x-forwarded-for": uniqueIp() },
+      data: {},
+    });
+    expect(other.status()).not.toBe(429);
+  });
+}

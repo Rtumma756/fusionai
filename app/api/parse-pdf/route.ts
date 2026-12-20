@@ -4,6 +4,7 @@ import {
   extractPdfTextWithAdobe,
 } from "@/lib/adobe";
 import { splitIntoSections } from "@/lib/docs/sectioning";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export const maxDuration = 60;
 
@@ -18,6 +19,11 @@ export const maxDuration = 60;
  * app works fine without it.
  */
 export async function POST(req: Request) {
+  // Per-IP burst limit (no accounts by design): refuse with an honest
+  // 429 before any provider/quota spend. Normal use is far below this.
+  const limit = checkRateLimit(req, "parse-pdf");
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   let form: FormData;
   try {
     form = await req.formData();

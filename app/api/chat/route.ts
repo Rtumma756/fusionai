@@ -4,6 +4,7 @@ import {
   ModelNotFoundError,
   resolveModel,
 } from "@/lib/providers";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export const maxDuration = 30;
 
@@ -42,6 +43,11 @@ function errorResponse(
  * provider's response back as a UI message stream.
  */
 export async function POST(req: Request) {
+  // Per-IP burst limit (no accounts by design): refuse with an honest
+  // 429 before any provider/quota spend. Normal use is far below this.
+  const limit = checkRateLimit(req, "chat");
+  if (!limit.allowed) return rateLimitResponse(limit);
+
   let body: ChatRequestBody;
   try {
     body = (await req.json()) as ChatRequestBody;
