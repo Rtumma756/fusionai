@@ -546,7 +546,7 @@ export interface ModelAnswer {
   fastPath?: boolean;
 }
 
-export type ModelAnswerError = "no-models" | "unavailable";
+export type ModelAnswerError = "no-models" | "unavailable" | "rate-limited";
 
 /**
  * Ask the FusionAI models via the server fan-out route. Keys stay on
@@ -571,6 +571,7 @@ export async function fetchModelAnswer(
       ),
     });
     if (res.status === 503) return { ok: false, error: "no-models" };
+    if (res.status === 429) return { ok: false, error: "rate-limited" };
     if (!res.ok) return { ok: false, error: "unavailable" };
     const data = (await res.json()) as Partial<ModelAnswer>;
     if (typeof data.answer !== "string" || typeof data.outOfScope !== "boolean") {

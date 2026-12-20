@@ -12,8 +12,10 @@
  * Live is not set up, busy, or fails — and the panel always says which
  * path is active, in plain words. There is NO typing fallback: if no
  * voice path works, the panel shows a plain notice naming the reason.
- * Where the browser has no SpeechRecognition (e.g. iOS Safari), Talk
- * says so plainly.
+ * Where the browser has no SpeechRecognition at all, Talk says so
+ * plainly. On iOS Safari the browser-voice fallback is push-to-talk
+ * (gesture-only start, one tap = one utterance — see
+ * startBrowserTalk); desktop keeps continuous recognition.
  *
  * Spoken answers come from lib/genie.ts (rule-based, no API key, no
  * backend, no cost) in browser-voice mode, or from the Live session
@@ -53,7 +55,14 @@ import {
   routeQuestion,
   type GenieContext,
 } from "../lib/genie";
-import { hasVoiceFor, pickVoice, speechLang, toSpeakableChunks } from "../lib/genie-voice";
+import {
+  hasVoiceFor,
+  isIOSLike,
+  pickVoice,
+  recognitionErrorMessage,
+  speechLang,
+  toSpeakableChunks,
+} from "../lib/genie-voice";
 import { playPcmAudio } from "../lib/genie-audio";
 import {
   GenieLiveSession,
@@ -70,6 +79,10 @@ const SILENCE_MS = 1800;
 const RESTART_MS = 400;
 /** Consecutive recognition errors before auto-retry stops. */
 const MAX_AUTO_RETRIES = 3;
+/** iOS push-to-talk watchdog: no result/end/error within this long
+ * after a tap means the silent hang (WebKit 321436) — recover to a
+ * tappable state instead of spinning forever. */
+const PTT_WATCHDOG_MS = 15_000;
 
 interface Msg {
   id: number;
@@ -126,6 +139,11 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
   const [liveUser, setLiveUser] = useState("");
   const [liveModel, setLiveModel] = useState("");
   const [browserHeard, setBrowserHeard] = useState("");
+  // iOS push-to-talk (browser-voice fallback only).
+  const [pushToTalk, setPushToTalk] = useState(false);
+  const [pttState, setPttStateRaw] = useState<
+    "ready" | "starting" | "listening" | "busy"
+  >("ready");
 
   const idRef = useRef(1);
   const liveRef = useRef<GenieLiveSession | null>(null);
@@ -138,6 +156,23 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
   const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speakStopRef = useRef<(() => void) | null>(null);
   const talkPhaseRef = useRef<TalkPhase>("idle");
+  const pushToTalkRef = useRef(false);
+  const pttStateRef = useRef<"ready" | "starting" | "listening" | "busy">("ready");
+  const pttTapRef = useRef<(() => Promise<void>) | null>(null);
+  const watchdogTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressEndNoteRef = useRef(false);
+  /** How the current recognition session was started — a refused
+   * timer/after-speech restart must never read as a blocked mic. */
+  const lastStartKindRef = useRef<
+    "none" | "initial" | "gesture" | "timer" | "after-speech"
+  >("none");
+  const setPttState = useCallback(
+    (v: "ready" | "starting" | "listening" | "busy") => {
+      pttStateRef.current = v;
+      setPttStateRaw(v);
+    },
+    [],
+  );
   // Open-document excerpt, loaded lazily once per Talk session and
   // only when a document-content question needs it.
   const docExcerptRef = useRef<string | undefined>(undefined);
@@ -269,6 +304,17 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     (note?: string | null) => {
       recActiveRef.current = false;
       recRetriesRef.current = 0;
+      recSpeakingRef.current = false;
+      pushToTalkRef.current = false;
+      setPushToTalk(false);
+      setPttState("ready");
+      pttTapRef.current = null;
+      lastStartKindRef.current = "none";
+      suppressEndNoteRef.current = false;
+      if (watchdogTimerRef.current) {
+        clearTimeout(watchdogTimerRef.current);
+        watchdogTimerRef.current = null;
+      }
       if (silenceTimerRef.current) {
         clearTimeout(silenceTimerRef.current);
         silenceTimerRef.current = null;
@@ -303,7 +349,7 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
       talkPhaseRef.current = "ended";
       if (note !== undefined) setTalkNote(note);
     },
-    [stopSpeaking],
+    [setPttState, stopSpeaking],
   );
 
   // Closing the panel (or unmounting) ends Talk and discards its
@@ -319,177 +365,377 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
 
   useEffect(() => () => endTalk(null), [endTalk]);
 
-  /* ---- Talk: browser-voice fallback ---- */
-  const startBrowserTalk = useCallback(() => {
-    const Ctor = getRecognitionCtor();
-    if (!Ctor) {
-      setTalkNote(
-        "Talk isn't available in this browser — it has no speech recognition, so Genie can't listen here.",
-      );
-      setTalkPhase("ended");
-      talkPhaseRef.current = "ended";
-      setVoicePath("idle");
-      return;
-    }
-    let rec: RecognitionLike;
-    try {
-      rec = new Ctor();
-    } catch {
-      setTalkNote(
-        "Talk isn't available in this browser — it has no speech recognition, so Genie can't listen here.",
-      );
-      setTalkPhase("ended");
-      talkPhaseRef.current = "ended";
-      setVoicePath("idle");
-      return;
-    }
-    rec.lang = speechLang();
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 1;
-    recRef.current = rec;
-    recActiveRef.current = true;
-    recRetriesRef.current = 0;
-    recHeardRef.current = "";
-    recSpeechStartedRef.current = false;
-    setVoicePath("browser");
-    setTalkPhase("browser");
-    talkPhaseRef.current = "browser";
-    setTalkNote(null);
-    setBrowserHeard("");
-
-    const answerAndSpeak = (reply: string) => {
-      const genieMsg: Msg = { id: nextId(), role: "genie", text: reply };
-      // Memory only — Talk turns are never persisted.
-      setTalkMsgs((prev) => [...prev, genieMsg]);
-      recSpeakingRef.current = true;
-      try {
-        rec.stop();
-      } catch {
-        /* ignore */
-      }
-      speakText(reply, () => {
-        recSpeakingRef.current = false;
-        if (!recActiveRef.current) return;
-        try {
-          rec.start();
-        } catch {
-          /* recognition will restart via onend */
-        }
-      });
-    };
-
-    const finishBrowserTurn = () => {
-      const heard = recHeardRef.current.trim();
-      recHeardRef.current = "";
-      recSpeechStartedRef.current = false;
-      setBrowserHeard("");
-      if (!heard) return;
-      const userMsg: Msg = { id: nextId(), role: "user", text: heard };
-      // Memory only — Talk turns are never persisted.
-      setTalkMsgs((prev) => [...prev, userMsg]);
-      const routed = routeQuestion(heard, getCtx());
-      if (routed.type !== "models") {
-        answerAndSpeak(routed.text);
+  /* ---- Talk: browser-voice fallback ----
+   *
+   * Desktop: continuous recognition with auto-restart (unchanged).
+   * iOS Safari: push-to-talk. iOS allows recognition.start() ONLY
+   * from a user gesture and ignores `continuous`, so nothing
+   * auto-starts or timer-restarts there — the user taps "Tap to
+   * talk" for each utterance, results accumulate in the transcript,
+   * and after Genie replies the button waits for the next tap. The
+   * mic is primed with getUserMedia before start() (iOS 18
+   * grant-abort), errors are plain language, a non-gesture restart
+   * refusal is never reported as a blocked mic, and a 15s watchdog
+   * recovers the silent hang iOS can hit after audio playback
+   * (WebKit bug 321436). Real iPhone mic behaviour is a phone test.
+   */
+  const startBrowserTalk = useCallback(
+    (reason?: string) => {
+      const Ctor = getRecognitionCtor();
+      const unavailable = () => {
+        setTalkNote(
+          "Talk isn't available in this browser — it has no speech recognition, so Genie can't listen here.",
+        );
+        setTalkPhase("ended");
+        talkPhaseRef.current = "ended";
+        setVoicePath("idle");
+        setPushToTalk(false);
+        pushToTalkRef.current = false;
+      };
+      if (!Ctor) {
+        unavailable();
         return;
       }
-      // Models path: stop listening, then — for a document-content
-      // question — load the open document's excerpt first. No
-      // document open means an honest answer, not a model call.
-      // Then show the wait honestly and speak the single
-      // consolidated answer.
-      recSpeakingRef.current = true;
+      let rec: RecognitionLike;
       try {
-        rec.stop();
+        rec = new Ctor();
       } catch {
-        /* ignore */
+        unavailable();
+        return;
       }
-      void (async () => {
-        const isDocQ = isDocContentQuestion(routed.question);
-        const excerpt = isDocQ ? await getDocExcerpt() : undefined;
-        if (!recActiveRef.current) return;
-        if (isDocQ && !excerpt) {
-          answerAndSpeak(NO_DOC_TEXT);
+      const ios = isIOSLike(
+        navigator.userAgent,
+        navigator.platform,
+        navigator.maxTouchPoints,
+      );
+      rec.lang = speechLang();
+      rec.interimResults = true;
+      // iOS ignores continuous; asking for it invites the one-shot
+      // session ending mid-turn with no clean utterance boundary.
+      rec.continuous = !ios;
+      rec.maxAlternatives = 1;
+      recRef.current = rec;
+      recActiveRef.current = true;
+      recRetriesRef.current = 0;
+      recHeardRef.current = "";
+      recSpeechStartedRef.current = false;
+      recSpeakingRef.current = false;
+      pushToTalkRef.current = ios;
+      setPushToTalk(ios);
+      setPttState("ready");
+      setVoicePath("browser");
+      setTalkPhase("browser");
+      talkPhaseRef.current = "browser";
+      setBrowserHeard("");
+      setTalkNote(
+        ios
+          ? [reason, "On iPhone and iPad, tap “Tap to talk” each time you speak — one tap, one question."]
+              .filter(Boolean)
+              .join(" ")
+          : (reason ?? null),
+      );
+
+      const clearWatchdog = () => {
+        if (watchdogTimerRef.current) {
+          clearTimeout(watchdogTimerRef.current);
+          watchdogTimerRef.current = null;
+        }
+      };
+      const armWatchdog = () => {
+        if (!ios) return;
+        clearWatchdog();
+        // Test hook only (mirrors __GENIE_LIVE_TEST__): lets the
+        // suite prove watchdog recovery without waiting 15s.
+        const override = (
+          window as unknown as { __GENIE_PTT_WATCHDOG_MS__?: unknown }
+        ).__GENIE_PTT_WATCHDOG_MS__;
+        const ms =
+          typeof override === "number" && override > 0
+            ? override
+            : PTT_WATCHDOG_MS;
+        watchdogTimerRef.current = setTimeout(() => {
+          watchdogTimerRef.current = null;
+          if (!recActiveRef.current || recSpeakingRef.current) return;
+          // Silent hang: no result, no end, no error. Recover to a
+          // tappable state — never claim the mic is blocked.
+          try {
+            rec.abort();
+          } catch {
+            /* ignore */
+          }
+          lastStartKindRef.current = "none";
+          if (recHeardRef.current.trim()) {
+            finishBrowserTurn();
+          } else {
+            setPttState("ready");
+            setTalkNote("Listening didn't start — tap to talk again.");
+          }
+        }, ms);
+      };
+
+      const answerAndSpeak = (reply: string) => {
+        const genieMsg: Msg = { id: nextId(), role: "genie", text: reply };
+        // Memory only — Talk turns are never persisted.
+        setTalkMsgs((prev) => [...prev, genieMsg]);
+        recSpeakingRef.current = true;
+        if (ios) setPttState("busy");
+        try {
+          rec.stop();
+        } catch {
+          /* ignore */
+        }
+        speakText(reply, () => {
+          recSpeakingRef.current = false;
+          if (!recActiveRef.current) return;
+          if (ios) {
+            // No auto-restart: iOS only allows start() from a tap.
+            setPttState("ready");
+            setTalkNote("Tap to talk to ask another question.");
+            return;
+          }
+          lastStartKindRef.current = "after-speech";
+          try {
+            rec.start();
+          } catch {
+            /* recognition will restart via onend */
+          }
+        });
+      };
+
+      const finishBrowserTurn = () => {
+        const heard = recHeardRef.current.trim();
+        recHeardRef.current = "";
+        recSpeechStartedRef.current = false;
+        setBrowserHeard("");
+        clearWatchdog();
+        if (!heard) {
+          if (ios) setPttState("ready");
           return;
         }
-        setTalkNote("Checking the models…");
-        const res = await fetchModelAnswer(routed.question, excerpt);
+        const userMsg: Msg = { id: nextId(), role: "user", text: heard };
+        // Memory only — Talk turns are never persisted.
+        setTalkMsgs((prev) => [...prev, userMsg]);
+        const routed = routeQuestion(heard, getCtx());
+        if (routed.type !== "models") {
+          answerAndSpeak(routed.text);
+          return;
+        }
+        // Models path: stop listening, then — for a document-content
+        // question — load the open document's excerpt first. No
+        // document open means an honest answer, not a model call.
+        // Then show the wait honestly and speak the single
+        // consolidated answer.
+        recSpeakingRef.current = true;
+        if (ios) setPttState("busy");
+        try {
+          rec.stop();
+        } catch {
+          /* ignore */
+        }
+        void (async () => {
+          const isDocQ = isDocContentQuestion(routed.question);
+          const excerpt = isDocQ ? await getDocExcerpt() : undefined;
+          if (!recActiveRef.current) return;
+          if (isDocQ && !excerpt) {
+            answerAndSpeak(NO_DOC_TEXT);
+            return;
+          }
+          setTalkNote("Checking the models…");
+          const res = await fetchModelAnswer(routed.question, excerpt);
+          if (!recActiveRef.current) return;
+          setTalkNote(null);
+          if (!res.ok) {
+            answerAndSpeak(
+              res.error === "no-models"
+                ? "The Chat models aren't set up yet, so I can't check them — ask in Chat instead, once the models are configured."
+                : res.error === "rate-limited"
+                  ? "Too many questions just now — wait a minute, then ask again."
+                  : "I couldn't reach the models just now — try asking in Chat instead.",
+            );
+            return;
+          }
+          if (res.result.outOfScope) {
+            answerAndSpeak(REDIRECT_TEXT);
+            return;
+          }
+          answerAndSpeak(res.result.answer);
+        })();
+      };
+
+      rec.onresult = (e) => {
         if (!recActiveRef.current) return;
-        setTalkNote(null);
-        if (!res.ok) {
-          answerAndSpeak(
-            res.error === "no-models"
-              ? "The Chat models aren't set up yet, so I can't check them — ask in Chat instead, once the models are configured."
-              : "I couldn't reach the models just now — try asking in Chat instead.",
+        clearWatchdog(); // alive — no silent hang
+        recRetriesRef.current = 0;
+        let interim = "";
+        let finalText = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          if (!res || !res[0]) continue;
+          if (res.isFinal) finalText += res[0].transcript;
+          else interim += res[0].transcript;
+        }
+        if (finalText) {
+          // One tap = one utterance; finals accumulate within it,
+          // and turns accumulate in the transcript across taps.
+          recHeardRef.current = (recHeardRef.current + " " + finalText).trim();
+          recSpeechStartedRef.current = true;
+        }
+        setBrowserHeard(
+          (recHeardRef.current + (interim ? ` ${interim}` : "")).trim(),
+        );
+        if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = setTimeout(() => {
+          if (recActiveRef.current && recSpeechStartedRef.current) {
+            finishBrowserTurn();
+          }
+        }, SILENCE_MS);
+      };
+      rec.onerror = (e) => {
+        if (!recActiveRef.current || recSpeakingRef.current) return;
+        clearWatchdog();
+        const fromTimerRestart =
+          lastStartKindRef.current === "timer" ||
+          lastStartKindRef.current === "after-speech" ||
+          lastStartKindRef.current === "none";
+        lastStartKindRef.current = "none";
+        // onend usually follows an error; it must not overwrite the
+        // plain-language note set here.
+        suppressEndNoteRef.current = true;
+        if (ios) {
+          if (
+            (e.error === "not-allowed" || e.error === "service-not-allowed") &&
+            !fromTimerRestart
+          ) {
+            // Refused even from the tap itself: genuinely blocked.
+            endTalk(recognitionErrorMessage(e.error, { pushToTalk: true }));
+            return;
+          }
+          setPttState("ready");
+          setTalkNote(
+            recognitionErrorMessage(e.error, {
+              fromTimerRestart,
+              pushToTalk: true,
+            }),
           );
           return;
         }
-        if (res.result.outOfScope) {
-          answerAndSpeak(REDIRECT_TEXT);
+        if (
+          (e.error === "not-allowed" || e.error === "service-not-allowed") &&
+          !fromTimerRestart
+        ) {
+          endTalk(recognitionErrorMessage(e.error));
           return;
         }
-        answerAndSpeak(res.result.answer);
-      })();
-    };
-
-    rec.onresult = (e) => {
-      if (!recActiveRef.current) return;
-      let interim = "";
-      let finalText = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        if (!res || !res[0]) continue;
-        if (res.isFinal) finalText += res[0].transcript;
-        else interim += res[0].transcript;
-      }
-      if (finalText) {
-        recHeardRef.current = (recHeardRef.current + " " + finalText).trim();
-        recSpeechStartedRef.current = true;
-      }
-      setBrowserHeard(
-        (recHeardRef.current + (interim ? ` ${interim}` : "")).trim(),
-      );
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = setTimeout(() => {
-        if (recActiveRef.current && recSpeechStartedRef.current) {
-          finishBrowserTurn();
+        recRetriesRef.current += 1;
+        if (recRetriesRef.current > MAX_AUTO_RETRIES) {
+          endTalk("Talk kept failing to listen, so it stopped.");
+        } else if (fromTimerRestart && e.error === "not-allowed") {
+          // Never report a timer-restart refusal as a blocked mic.
+          setTalkNote(recognitionErrorMessage(e.error, { fromTimerRestart }));
         }
-      }, SILENCE_MS);
-    };
-    rec.onerror = (e) => {
-      if (!recActiveRef.current) return;
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        endTalk(
-          "Microphone blocked — allow mic access in the browser's site settings, then tap Start Talk again.",
-        );
+        // Otherwise onend restarts listening automatically.
+      };
+      rec.onend = () => {
+        clearWatchdog();
+        if (!recActiveRef.current || recSpeakingRef.current) return;
+        if (ios) {
+          // One utterance is over. Finish the turn from what was
+          // heard; never timer-restart (iOS would refuse it).
+          lastStartKindRef.current = "none";
+          if (recHeardRef.current.trim()) {
+            finishBrowserTurn();
+          } else {
+            setPttState("ready");
+            if (!suppressEndNoteRef.current) {
+              setTalkNote("I didn't hear anything — tap to talk and try again.");
+            }
+          }
+          suppressEndNoteRef.current = false;
+          return;
+        }
+        window.setTimeout(() => {
+          if (!recActiveRef.current || recSpeakingRef.current) return;
+          lastStartKindRef.current = "timer";
+          try {
+            rec.start();
+          } catch {
+            /* will retry on next onend */
+          }
+        }, RESTART_MS);
+      };
+
+      if (ios) {
+        // Gesture-only start: wait for the tap. The tap handler
+        // primes the mic, then starts recognition for one utterance.
+        pttTapRef.current = async () => {
+          if (!recActiveRef.current || recSpeakingRef.current) return;
+          if (pttStateRef.current === "listening") {
+            // Tap when done: stop and let onend finish the turn.
+            try {
+              rec.stop();
+            } catch {
+              /* ignore */
+            }
+            armWatchdog();
+            return;
+          }
+          if (pttStateRef.current !== "ready") return;
+          setTalkNote(null);
+          setPttState("starting");
+          suppressEndNoteRef.current = false;
+          // Prime the mic before start() (iOS 18 grant-abort): ask
+          // for the stream, release it at once, then recognise.
+          try {
+            const stream = await navigator.mediaDevices?.getUserMedia({
+              audio: true,
+            });
+            stream?.getTracks().forEach((t) => t.stop());
+          } catch (err) {
+            if (!recActiveRef.current) return;
+            setPttState("ready");
+            const name =
+              err && typeof err === "object" && "name" in err
+                ? String((err as { name?: unknown }).name)
+                : "";
+            if (name === "NotAllowedError" || name === "SecurityError") {
+              endTalk(
+                "Microphone blocked — allow mic access in the browser's site settings, then tap Start Talk again.",
+              );
+            } else {
+              setTalkNote(
+                "The microphone couldn't be opened — check it isn't in use by another app. Tap to talk to try again.",
+              );
+            }
+            return;
+          }
+          if (!recActiveRef.current) return;
+          lastStartKindRef.current = "gesture";
+          setPttState("listening");
+          armWatchdog();
+          try {
+            rec.start();
+          } catch {
+            clearWatchdog();
+            lastStartKindRef.current = "none";
+            setPttState("ready");
+            setTalkNote("Listening couldn't start — tap to talk again.");
+          }
+        };
         return;
       }
-      recRetriesRef.current += 1;
-      if (recRetriesRef.current > MAX_AUTO_RETRIES) {
-        endTalk("Talk kept failing to listen, so it stopped.");
+
+      lastStartKindRef.current = "initial";
+      try {
+        rec.start();
+      } catch {
+        setTalkNote("Talk couldn't start listening in this browser.");
+        setTalkPhase("ended");
+        talkPhaseRef.current = "ended";
+        setVoicePath("idle");
       }
-      // Otherwise onend restarts listening automatically.
-    };
-    rec.onend = () => {
-      if (!recActiveRef.current || recSpeakingRef.current) return;
-      window.setTimeout(() => {
-        if (!recActiveRef.current || recSpeakingRef.current) return;
-        try {
-          rec.start();
-        } catch {
-          /* will retry on next onend */
-        }
-      }, RESTART_MS);
-    };
-    try {
-      rec.start();
-    } catch {
-      setTalkNote("Talk couldn't start listening in this browser.");
-      setTalkPhase("ended");
-      talkPhaseRef.current = "ended";
-      setVoicePath("idle");
-    }
-  }, [endTalk, getCtx, getDocExcerpt, nextId, speakText]);
+    },
+    [endTalk, getCtx, getDocExcerpt, nextId, setPttState, speakText],
+  );
 
   /* ---- Talk: Gemini Live first ---- */
   const startLiveTalk = useCallback(async () => {
@@ -500,9 +746,13 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     const ctx = getCtx();
     const snapshot = buildLiveSnapshot(ctx);
     const instruction = buildLiveSystemInstruction(snapshot);
-    const fetchToken = async () => {
+    const fetchToken = async (model: string) => {
       try {
-        const res = await fetch("/api/genie-live-token", { method: "POST" });
+        const res = await fetch("/api/genie-live-token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model }),
+        });
         if (res.status === 503) return { error: "no-key" };
         if (res.status === 429) return { error: "rate-limited" };
         if (!res.ok) return { error: "unavailable" };
@@ -536,7 +786,9 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
                 error:
                   res.error === "no-models"
                     ? "models-not-configured"
-                    : "models-unavailable",
+                    : res.error === "rate-limited"
+                      ? "too-many-questions-wait-a-minute"
+                      : "models-unavailable",
               };
             }
             return {
@@ -572,18 +824,15 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
               "Microphone blocked — allow mic access in the browser's site settings, then tap Start Talk again.",
             );
           } else if (kind === "no-key") {
-            setTalkNote(
+            startBrowserTalk(
               "Live voice isn't set up yet (the voice key is still to be added). Using browser voice instead.",
             );
-            startBrowserTalk();
           } else if (kind === "rate-limited") {
-            setTalkNote(
+            startBrowserTalk(
               "Live voice is busy right now (free-tier limit). Using browser voice instead.",
             );
-            startBrowserTalk();
           } else {
-            setTalkNote("Live voice couldn't connect. Using browser voice instead.");
-            startBrowserTalk();
+            startBrowserTalk("Live voice couldn't connect. Using browser voice instead.");
           }
         },
         onIdleEnd: () => {
@@ -623,10 +872,9 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
     if (configured) {
       await startLiveTalk();
     } else {
-      setTalkNote(
+      startBrowserTalk(
         "Live voice isn't set up yet (the voice key is still to be added). Using browser voice instead.",
       );
-      startBrowserTalk();
     }
   }, [liveConfigured, startBrowserTalk, startLiveTalk]);
 
@@ -666,7 +914,13 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
               ? "Genie is speaking…"
               : "Talk ended"
         : talkPhase === "browser"
-          ? "Listening (browser voice)…"
+          ? pushToTalk
+            ? pttState === "listening"
+              ? "Listening — tap when done"
+              : pttState === "busy"
+                ? "Genie is answering…"
+                : "Tap to talk (browser voice)"
+            : "Listening (browser voice)…"
           : talkPhase === "ended"
             ? "Talk ended"
             : "Talk is off";
@@ -737,7 +991,7 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
               <div className={styles.genieMsg}>
                 {liveUser && <p>…{liveUser}</p>}
                 {liveModel && <p>{liveModel}</p>}
-                {browserHeard && <p>…{browserHeard}</p>}
+                {browserHeard && <p>Heard: {browserHeard}</p>}
               </div>
             )}
           </div>
@@ -756,14 +1010,33 @@ export default function Genie({ mode }: { mode: "chat" | "docs" }) {
               Start Talk
             </button>
           ) : (
-            <button
-              type="button"
-              className={styles.talkEnd}
-              onClick={() => endTalk("Talk ended. Your Talk transcript was discarded — Talk never saves history.")}
-              data-testid="genie-talk-end"
-            >
-              End Talk
-            </button>
+            <>
+              {talkPhase === "browser" && pushToTalk && (
+                <button
+                  type="button"
+                  className={styles.talkPtt}
+                  onClick={() => void pttTapRef.current?.()}
+                  disabled={pttState === "starting" || pttState === "busy"}
+                  data-testid="genie-ptt"
+                >
+                  {pttState === "listening"
+                    ? "Listening… tap when done"
+                    : pttState === "starting"
+                      ? "Starting mic…"
+                      : pttState === "busy"
+                        ? "Genie is answering…"
+                        : "Tap to talk"}
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.talkEnd}
+                onClick={() => endTalk("Talk ended. Your Talk transcript was discarded — Talk never saves history.")}
+                data-testid="genie-talk-end"
+              >
+                End Talk
+              </button>
+            </>
           )}
           <p className={styles.talkIdle}>
             Talk ends by itself after a minute of silence.

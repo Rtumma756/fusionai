@@ -6,7 +6,9 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 5, 2026.
+Last updated: Dec 19, 2026 (iOS push-to-talk + rate-limit slice —
+Preview only, NOT promoted to production; production below is
+unchanged until a separate promotion approval).
 Live: https://ai-fiesta-prototype.vercel.app
 Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
 
@@ -168,15 +170,43 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
    reload, no Talk text exists in localStorage, sessionStorage, or
    IndexedDB, and Genie holds no persisted history key.
 8. **Mobile-fit.** 390px panel opens with no horizontal overflow.
+9. **iOS push-to-talk browser-voice fallback (Dec 19, 2026 slice,
+   Preview only).** iOS Safari allows recognition.start() only from
+   a user gesture and ignores `continuous`, so on iPhone/iPad
+   (including iPadOS desktop UA) Talk never auto-starts or
+   timer-restarts: "Tap to talk" per utterance, mic primed with
+   getUserMedia before start(), live "Heard: …" interim text, turns
+   accumulate, plain-language errors (a non-gesture restart refusal
+   is NEVER reported as a blocked mic; network names Wi-Fi/data),
+   15s watchdog recovers the silent hang after audio playback.
+   Desktop continuous recognition + auto-restart unchanged. Proven
+   with stubbed recognition in Chromium; real iPhone mic behaviour
+   is **[phone test]**.
+10. **Per-IP rate limiting on the Genie routes (Dec 19, 2026 slice,
+    Preview only).** In-memory sliding window, no accounts/auth
+    wall (demo stays open): `/api/genie-live-token` and
+    `/api/genie-ask` 15/min/IP, `/api/genie-tts` 30/min/IP; honest
+    429 `{error:"rate_limited"}` + `Retry-After`, refused requests
+    do not extend the wait, other IPs unaffected.
+11. **Live model allowlist (Dec 19, 2026 slice, Preview only).**
+    Gemini 4 Live primary with seamless gemini-3.8-live fallback
+    (same voice "Kore"); the token route mints ONLY for those two
+    models — any other model is 400 `model_not_allowed`, so a token
+    can never be pointed at an arbitrary/paid model.
 
 ## Known risk — not a good aspect (do not hide it)
 
-- **FusionAI is EXPOSED: no auth, no per-user/IP rate limit.**
-  Cost is $0 today because only free tiers are wired and no card is
-  linked — but the endpoints are open, so it becomes a real money
-  leak the moment a card is linked. Any future paid tier or linked
-  card MUST land with auth + per-user/IP rate limiting first.
-  (Product-ideas finding, Nov 21, 2026.)
+- **FusionAI is still EXPOSED: no auth.** Cost is $0 today because
+  only free tiers are wired and no card is linked. The Dec 19 slice
+  bounds bursts on the Genie routes with an in-memory per-IP limiter
+  (item 10 above), but that state is per server instance, resets on
+  cold start/redeploy, and is not shared across instances — it
+  blunts one IP's burst, it is not a global cap. The Chat/Docs
+  routes (`/api/chat`, `/api/edit`, `/api/convert`, `/api/parse-pdf`)
+  still have no rate limit. Any future paid tier or linked card
+  MUST land with auth + a shared/distributed limiter first.
+  (Product-ideas finding, Nov 21, 2026; narrowed, not closed,
+  Dec 19, 2026.)
 
 ## Pending / unresolved — not proven good
 
@@ -189,6 +219,9 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   `~/workspace/fusionai-rebuild`; checked Dec 3, that directory is
   clean at the same HEAD (`335d1cf`) — no uncommitted work was found
   there. The go-ahead question stays open until the user decides.
+- **iOS push-to-talk on a real iPhone is unproven** — stubbed
+  Chromium only so far; mic priming, gesture-only start and the
+  watchdog need his phone. **[phone test]**
 - **Real voice on his phone is unproven.** Genie was verified with a
   stubbed transport + fake token. The Live path against the real key,
   mic capture, voice naturalness, and latency are **[phone test]**.
@@ -200,6 +233,8 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
 
 - Genie Talk: real voice, Live path against the real key, latency and
   naturalness on his phone.
+- Genie browser-voice fallback on iPhone Safari: tap-to-talk per
+  utterance, mic priming, plain errors, no silent hang after a reply.
 - Docs studio end-to-end on his phone: upload → edit → preview →
   accept → download (PDF / DOCX / XLSX).
 - 390px layout and mode switcher on his phone (desktop Playwright
@@ -213,10 +248,14 @@ suite is the gate: **no fix or update ships unless the regression
 suite is green.**
 
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
-  `tests/regression.spec.ts`) against a local production build.
-  Dec 6, 2026: **34/34 green** (19 genie + 15 regression, incl. the
-  new landing-page test; was 33/33 Dec 5). If port 3000 is taken by another app's
-  server, run `FUSIONAI_TEST_PORT=3100 npm test`.
+  `tests/regression.spec.ts` + `tests/genie-ios-rate-limit.spec.ts`)
+  against a local production build.
+  Dec 19, 2026: **46/46 green** (19 genie + 15 regression + 12
+  iOS/rate-limit; was 34/34 Dec 6), plus `npx tsc --noEmit` clean
+  and `npm run build` passing. One docs-toast overlap test flaked
+  once in a full run and passed alone and in the rerun — watch it.
+  If port 3000 is taken by another app's server, run
+  `FUSIONAI_TEST_PORT=3100 npm test`.
 - Live smoke check after every deploy: `node scripts/smoke-live.mjs`
   (homepage 200, both modes present, Launch app links to `/app`,
   `/app` 200, Genie token route configured).

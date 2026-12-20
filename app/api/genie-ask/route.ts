@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
+import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
 import {
   GENIE_ASK_MAX_QUESTION_CHARS,
   answersAgree,
@@ -66,6 +67,16 @@ interface AskBody {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
+  // Per-IP burst limit (no accounts by design): each ask fans out to
+  // several models, so bursts from one IP are refused with an honest
+  // 429 before any model call. Normal Talk use is far below this.
+  const limit = checkRateLimit(req, "genie-ask");
+  if (!limit.allowed) {
+    return NextResponse.json(rateLimitBody(limit), {
+      status: 429,
+      headers: { "Retry-After": String(limit.retryAfterSeconds) },
+    });
+  }
   let body: AskBody;
   try {
     body = (await req.json()) as AskBody;

@@ -12,6 +12,74 @@ export function speechLang(): string {
   return "en-IN";
 }
 
+/* ---------------- iOS push-to-talk (browser-voice fallback) ----------------
+ *
+ * iOS Safari rules (proven in Care Handover, Dec 1 2026 — see
+ * ~/AGENTS.md): recognition.start() is allowed ONLY from a user
+ * gesture — a timer auto-restart is refused with "not-allowed" and
+ * must NEVER be reported as a blocked mic. iOS also ignores
+ * `continuous`, so Talk is push-to-talk there: one tap = one
+ * utterance, results accumulate in the transcript. Desktop keeps
+ * continuous recognition with auto-restart, unchanged.
+ */
+
+/** True for iPhone/iPad/iPod, including iPadOS reporting a Mac UA. */
+export function isIOSLike(
+  userAgent: string,
+  platform = "",
+  maxTouchPoints = 0,
+): boolean {
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
+  // iPadOS 13+ Safari sends a desktop Macintosh UA; touch points
+  // distinguish it from a real Mac.
+  return /Macintosh/i.test(userAgent) && platform === "MacIntel" && maxTouchPoints > 1;
+}
+
+export interface RecognitionErrorOptions {
+  /** The refused start came from a timer/after-speech restart, not a
+   * user gesture — on iOS that refusal says nothing about mic
+   * permission and must not be reported as a blocked mic. */
+  fromTimerRestart?: boolean;
+  /** Push-to-talk UI is showing, so "tap to talk" is the way back. */
+  pushToTalk?: boolean;
+}
+
+/** Plain-language message for a SpeechRecognition error. Never
+ * silently resets the button: every error names what happened and
+ * what to do next. */
+export function recognitionErrorMessage(
+  error: string,
+  opts: RecognitionErrorOptions = {},
+): string {
+  const tryAgain = opts.pushToTalk
+    ? "Tap to talk to try again."
+    : "End Talk and start it again to retry.";
+  switch (error) {
+    case "not-allowed":
+    case "service-not-allowed":
+      if (opts.fromTimerRestart) {
+        // A non-gesture restart refusal is not proof the mic is
+        // blocked (iOS refuses those outright) — say so honestly.
+        return opts.pushToTalk
+          ? "Listening paused — tap to talk to start listening again."
+          : "Listening paused — end Talk and start it again to keep talking.";
+      }
+      return "Microphone blocked — allow mic access in the browser's site settings, then tap Start Talk again.";
+    case "network":
+      return `Speech recognition needs a connection — check Wi-Fi or mobile data. ${tryAgain}`;
+    case "no-speech":
+      return `I didn't hear anything — ${opts.pushToTalk ? "tap to talk and try again, a little closer to the mic." : "try again, a little closer to the mic."}`;
+    case "audio-capture":
+      return `No microphone was found — check your mic. ${tryAgain}`;
+    case "aborted":
+      return `Listening stopped. ${tryAgain}`;
+    case "language-not-supported":
+      return "Speech recognition isn't available for this language in this browser.";
+    default:
+      return `Listening hit a problem. ${tryAgain}`;
+  }
+}
+
 export function rankVoices(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
   return voices
     .filter((v) => v.lang.toLowerCase().startsWith("en"))

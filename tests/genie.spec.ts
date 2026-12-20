@@ -240,14 +240,15 @@ test("talk with no key falls back honestly and names the reason", async ({ page 
   // listening on the fake mic instead of showing a note).
   const note = page.getByTestId("genie-talk-note");
   const endBtn = page.getByTestId("genie-talk-end");
-  await expect(note.or(endBtn)).toBeVisible();
-  if (await note.isVisible()) {
-    await expect(note).toContainText(
-      /isn't available in this browser|isn't set up yet/,
-    );
-  } else {
-    await expect(page.getByTestId("genie-voice-path")).toContainText("Browser voice");
-  }
+  // Since the Dec 19 slice the fallback reason is preserved into
+  // browser voice instead of being wiped: the note naming the
+  // reason AND the End button are both visible.
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(
+    /isn't available in this browser|isn't set up yet/,
+  );
+  await expect(endBtn).toBeVisible();
+  await expect(page.getByTestId("genie-voice-path")).toContainText("Browser voice");
 });
 
 test("ephemeral talk: talk transcript never persists; nothing is stored at all", async ({
@@ -339,11 +340,10 @@ test("390px: panel opens with no horizontal overflow", async ({ page }) => {
   );
   expect(overflow).toBe(0);
   await page.getByTestId("genie-talk-start").click();
-  // Either the no-recognition note or browser-voice Talk starting
-  // (see the fallback test above) — both are honest states.
-  await expect(
-    page.getByTestId("genie-talk-note").or(page.getByTestId("genie-talk-end")),
-  ).toBeVisible();
+  // Browser-voice Talk starting with the fallback reason preserved
+  // (see the fallback test above).
+  await expect(page.getByTestId("genie-talk-note")).toBeVisible();
+  await expect(page.getByTestId("genie-talk-end")).toBeVisible();
   const overflowAfter = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

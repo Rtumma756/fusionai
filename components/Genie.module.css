@@ -144,7 +144,8 @@
 }
 
 .talkStart,
-.talkEnd {
+.talkEnd,
+.talkPtt {
   margin: 0 14px 8px;
   padding: 12px;
   border: none;
@@ -154,9 +155,15 @@
   cursor: pointer;
 }
 
-.talkStart {
+.talkStart,
+.talkPtt {
   background: var(--accent);
   color: #fff;
+}
+
+.talkPtt:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .talkEnd {

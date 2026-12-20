@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
 
 /**
  * POST /api/genie-tts — cloud voice for Genie Hear reply / Talk replies
@@ -47,6 +48,15 @@ function findAudio(data: unknown): string | null {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
+  // Per-IP burst limit (no accounts by design) — same key, same
+  // exposure as the other Genie routes.
+  const limit = checkRateLimit(req, "genie-tts");
+  if (!limit.allowed) {
+    return NextResponse.json(rateLimitBody(limit), {
+      status: 429,
+      headers: { "Retry-After": String(limit.retryAfterSeconds) },
+    });
+  }
   let body: unknown;
   try {
     body = await req.json();
