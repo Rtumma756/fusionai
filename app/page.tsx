@@ -176,9 +176,11 @@ export default function Landing() {
           <p>
             Free tiers only. No account, no card, no capped free minutes.
             Your documents stay in your browser. Fair-use limits apply
-            per visitor, so a busy free tier can still run out for the
-            day — when it does, the app says so plainly instead of
-            pretending.
+            per visitor — counted across the whole app when the shared
+            limiter is connected, with a daily ceiling per feature —
+            but that is not a guaranteed spend cap, so a busy free
+            tier can still run out for the day. When it does, the app
+            says so plainly instead of pretending.
           </p>
         </section>
 

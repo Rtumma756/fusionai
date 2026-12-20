@@ -4,7 +4,7 @@ import {
   ModelNotFoundError,
   resolveModel,
 } from "@/lib/providers";
-import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkRateLimitShared, rateLimitResponse } from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
   // 429 before any provider/quota spend. Normal use is far below this.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "sentence");
-  const limit = checkRateLimit(req, "chat");
+  const limit = await checkRateLimitShared(req, "chat");
   if (!limit.allowed) return rateLimitResponse(limit);
 
   const parsed = await readJsonBody<ChatRequestBody>(req, BODY_LIMITS.chat);

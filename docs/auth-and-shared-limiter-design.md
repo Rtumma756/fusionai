@@ -1,9 +1,40 @@
 # FusionAI — auth + shared limiter design (not built)
 
-Status: design only, Dec 20, 2026. Nothing here is provisioned,
-and nothing may be provisioned, promoted, or charged without
-Rakesh's separate approval. FusionAI stays free, no account, no
-card until he decides otherwise (QUALITY-BAR standing rule 1).
+Status: shared-limiter code built Dec 20, 2026 after Rakesh's
+9:44 a.m. approval of free Upstash provisioning; provisioning
+itself is NOT done — the Vercel connector exposes no marketplace
+create/provision tool (only list plans/configurations), and the
+native `vercel integration add upstash/upstash-kv` CLI needs its
+own login, so it needs one live-browser marketplace step (free
+plan `free`, paymentMethodRequired=false, 500k commands/month,
+verified via list_integration_billing_plans Dec 20). Until the
+resource is connected, the code runs the per-instance fallback.
+Auth remains unbuilt and unapproved. FusionAI stays free, no
+account, no card (QUALITY-BAR standing rule 1).
+
+## Built (Preview slice, Dec 20 2026)
+
+- `checkRateLimitShared` in `lib/rate-limit.ts`, wired into all
+  7 API routes: one atomic Redis EVAL per request — sliding
+  window per bucket+IP (existing per-minute limits) plus a
+  global daily ceiling per route (chat/genie-tts 2,000;
+  genie-ask/genie-live-token/edit 1,000; convert/parse-pdf 200;
+  sum 7,400/day keeps worst case inside the free 500k
+  commands/month). Refused requests consume neither allowance.
+  Visitor keys expire with the 60s window; daily keys hold only
+  a count. Env names read: `KV_REST_API_URL`/`KV_REST_API_TOKEN`
+  (marketplace) or `UPSTASH_REDIS_REST_*` aliases; values never
+  logged/committed.
+- Fallback: FAIL-OPEN to the per-instance limiter when Redis is
+  unconfigured/unreachable — justified because no card exists
+  and all keys are free tiers (worst case is quota burn, while
+  fail-closed would down the demo with Redis). Therefore NOT a
+  guaranteed spend cap, and copy says so. Before any card/paid
+  tier: set `RATE_LIMIT_FAIL_CLOSED=1` + provider budget caps +
+  auth (recommendation 2-3 below still stand).
+- Activation after provisioning: connect resource to `fusionai`
+  project (Preview + Production envs, or Preview only for the
+  trial), redeploy Preview, re-run burst tests live.
 
 ## Where we actually are (verified Dec 20, 2026)
 

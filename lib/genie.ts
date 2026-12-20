@@ -274,7 +274,7 @@ const INTENTS: Intent[] = [
         `• Docs: files up to ${formatBytes(MAX_FILE_BYTES)}; each edit sends at most ${MAX_SECTION_CHARS.toLocaleString()} characters and the reply is capped at 1,500 tokens.`,
         "• On-device editing costs 0 tokens. A cached edit (same section, same instruction) also costs 0 tokens.",
         "• Live voice (Talk mode) runs on Gemini's free tier — see the note at the bottom of this panel.",
-        "• Fair use: each visitor has a per-minute allowance (for example 15 Talk questions a minute). It blunts bursts from one visitor; it is not a guaranteed global cap, so a free tier can still run out for the day.",
+        "• Fair use: each visitor has a per-minute allowance (for example 15 Talk questions a minute), counted across the whole app when the shared limiter is connected, plus a daily fair-use ceiling per feature. It is still not a guaranteed spend cap, so a free tier can still run out for the day.",
         ctx.byokConfigured
           ? "• You have a BYOK key saved, so your own free quota also applies to Docs edits from this browser."
           : "• No BYOK key is saved in this browser — your Docs edits use the server keys and the shared fallback chain.",

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
+import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -65,7 +65,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // client already falls back to browser voice on it.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "code");
-  const limit = checkRateLimit(req, "genie-live-token");
+  const limit = await checkRateLimitShared(req, "genie-live-token");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
       status: 429,

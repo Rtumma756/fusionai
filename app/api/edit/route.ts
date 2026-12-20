@@ -8,7 +8,7 @@ import { getModelById, EDIT_FALLBACK_ORDER } from "@/lib/models";
 import { estimateTokens } from "@/lib/docs/tokens";
 import { MAX_SECTION_CHARS } from "@/lib/docs/sectioning";
 import { EDIT_SYSTEM_PROMPT, buildEditPrompt } from "@/lib/docs/edit-prompt";
-import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkRateLimitShared, rateLimitResponse } from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   // 429 before any provider/quota spend. Normal use is far below this.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "sentence");
-  const limit = checkRateLimit(req, "edit");
+  const limit = await checkRateLimitShared(req, "edit");
   if (!limit.allowed) return rateLimitResponse(limit);
 
   const parsed = await readJsonBody<EditRequestBody>(req, BODY_LIMITS.edit);

@@ -227,8 +227,10 @@ export default function ChatPlayground() {
             <summary>Learn more</summary>
             <p>
               Limits apply and answers may be rate-limited: each visitor
-              gets a per-minute fair-use allowance, but it is not a
-              guaranteed global cap — free tiers can still run out.
+              gets a per-minute fair-use allowance, counted across the
+              whole app when the shared limiter is connected, with a
+              daily fair-use ceiling per feature. It is still not a
+              guaranteed spend cap — free tiers can still run out.
               Free tiers may use prompts for training.
             </p>
           </details>

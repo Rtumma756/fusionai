@@ -234,9 +234,17 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   history token burn, but a non-browser client is still bounded
   only by the per-instance limiter. Any future paid tier or linked card
   MUST land with auth + a shared/distributed limiter first
-  (design: `docs/auth-and-shared-limiter-design.md`; provisioning
-  a free Upstash/KV store is Rakesh's decision — none exists in
-  the project today, verified Dec 20, 2026).
+  (design: `docs/auth-and-shared-limiter-design.md`). Dec 20,
+  2026: Rakesh approved free Upstash provisioning; the shared
+  limiter code is built (all 7 routes, per-IP sliding window +
+  global daily ceiling in Redis when `KV_REST_API_*` is set,
+  fail-open to per-instance otherwise — documented in
+  `lib/rate-limit.ts`, still NOT a guaranteed spend cap), but
+  the marketplace resource itself is NOT yet provisioned (no
+  connector/API route; needs one live-browser step, free plan
+  verified no payment method required). Until connected +
+  Preview redeployed + live burst re-verified, protection is
+  exactly the per-instance limiter above.
   (Product-ideas finding, Nov 21, 2026; narrowed Dec 19–20, 2026,
   not closed.)
 

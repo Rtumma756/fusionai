@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
+import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -58,7 +58,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // exposure as the other Genie routes.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "code");
-  const limit = checkRateLimit(req, "genie-tts");
+  const limit = await checkRateLimitShared(req, "genie-tts");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
       status: 429,

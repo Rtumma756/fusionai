@@ -8,11 +8,18 @@
  * without breaking the no-account demo: normal Talk use (a token to
  * start, a question every so often) is far below the limits.
  *
- * Honest limits of this approach: state lives in one server
- * instance's memory. It resets on redeploy/cold start and is not
- * shared across instances, so it blunts bursts from one IP rather
- * than guaranteeing a global cap. A paid tier would still need
- * auth + a shared limiter first (see QUALITY-BAR known risk).
+ * Shared mode (Dec 20, 2026 slice): when the free Upstash Redis
+ * marketplace resource is connected (KV_REST_API_URL +
+ * KV_REST_API_TOKEN, or UPSTASH_REDIS_REST_* aliases),
+ * checkRateLimitShared() counts in Redis instead — one sliding
+ * window per bucket+IP shared across every instance, plus a
+ * global daily ceiling per route. Until that resource is
+ * provisioned, and whenever Redis is unreachable, it falls back
+ * to the per-instance limiter below (fail-open to per-instance,
+ * see checkRateLimitShared). Either way this is a fair-use
+ * allowance, NOT a guaranteed spend cap: a Redis outage, a
+ * missing resource, or many distinct IPs can still exhaust a
+ * free tier. Auth is still required before any paid tier/card.
  */
 
 export interface RateLimitRule {
@@ -50,7 +57,25 @@ export interface RateLimitResult {
   remaining: number;
   /** Seconds until the oldest in-window request ages out (0 if allowed). */
   retryAfterSeconds: number;
+  /** Which counter refused: one visitor, or the daily ceiling. */
+  scope?: "ip" | "global";
+  /** Where the count lived for this check. */
+  mode?: "shared" | "per-instance";
 }
+
+/** Global daily ceilings per route, enforced only in shared mode.
+ * Sized to protect free-tier quota (and to stay far inside the
+ * Upstash free plan's 500k commands/month: one EVAL per request,
+ * sum of ceilings 7,400/day) while staying far above demo use. */
+export const DAILY_CAPS: Record<string, number> = {
+  "genie-live-token": 1000,
+  "genie-ask": 1000,
+  "genie-tts": 2000,
+  chat: 2000,
+  edit: 1000,
+  convert: 200,
+  "parse-pdf": 200,
+};
 
 /** bucket:ip -> request timestamps inside the window. Kept on
  * globalThis so route modules sharing a process share one store. */
@@ -121,16 +146,147 @@ export function checkRateLimit(
   };
 }
 
+
+/* ---------------- shared (Upstash Redis) limiter ---------------- */
+
+export interface SharedLimiterOptions {
+  env?: Record<string, string | undefined>;
+  fetchFn?: typeof fetch;
+  now?: number;
+  rule?: RateLimitRule;
+  dailyCap?: number;
+}
+
+function redisConfig(env: Record<string, string | undefined>) {
+  const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL ?? "").trim();
+  const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN ?? "").trim();
+  return url && token ? { url: url.replace(/\/$/, ""), token } : null;
+}
+
+/** True when a shared Redis store is configured (names only; the
+ * values are never logged or returned). */
+export function sharedLimiterConfigured(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return redisConfig(env) !== null;
+}
+
+/* One atomic EVAL: prune + count the visitor's sliding window,
+ * check the route's global daily ceiling, record only if both
+ * pass — so a refused request consumes neither allowance and
+ * hammering never extends the wait. Visitor keys hold the IP and
+ * expire with the window (60s); the daily key holds only a count. */
+const SHARED_SCRIPT = `
+local ipKey = KEYS[1]
+local gKey = KEYS[2]
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local daily = tonumber(ARGV[4])
+local member = ARGV[5]
+local dayTtl = tonumber(ARGV[6])
+redis.call('ZREMRANGEBYSCORE', ipKey, 0, now - window)
+local count = redis.call('ZCARD', ipKey)
+if count >= limit then
+  local oldest = redis.call('ZRANGE', ipKey, 0, 0, 'WITHSCORES')
+  local retry = math.ceil((tonumber(oldest[2]) + window - now) / 1000)
+  if retry < 1 then retry = 1 end
+  return {0, retry, 'ip', 0}
+end
+local g = tonumber(redis.call('GET', gKey) or '0')
+if g >= daily then
+  return {0, dayTtl, 'global', 0}
+end
+redis.call('ZADD', ipKey, now, member)
+redis.call('PEXPIRE', ipKey, window)
+local ng = redis.call('INCR', gKey)
+if ng == 1 then redis.call('EXPIRE', gKey, dayTtl + 3600) end
+return {1, 0, 'ok', limit - count - 1}
+`;
+
+/**
+ * Shared sliding-window check across all instances, with a global
+ * daily ceiling per route.
+ *
+ * Fallback decision (documented, Dec 20 2026): FAIL-OPEN to the
+ * per-instance limiter when Redis is unconfigured or unreachable.
+ * Justification: no card is linked and every provider key is a
+ * free tier, so the worst case of an outage is free-quota burn,
+ * while fail-closed would take the whole demo down with Redis.
+ * This is exactly why the limiter must never be called a
+ * guaranteed spend cap. Before any card/paid tier, set
+ * RATE_LIMIT_FAIL_CLOSED=1 (design doc recommendation): then a
+ * Redis failure refuses with 429 instead of falling back.
+ */
+export async function checkRateLimitShared(
+  req: Request,
+  bucket: string,
+  opts: SharedLimiterOptions = {},
+): Promise<RateLimitResult> {
+  const env = opts.env ?? process.env;
+  const rule = opts.rule ?? RATE_LIMITS[bucket] ?? { limit: 15, windowMs: 60_000 };
+  const now = opts.now ?? Date.now();
+  const cfg = redisConfig(env);
+  if (!cfg) {
+    return { ...checkRateLimit(req, bucket, rule, now), scope: "ip", mode: "per-instance" };
+  }
+  const dailyCap = opts.dailyCap ?? DAILY_CAPS[bucket] ?? 1000;
+  const day = new Date(now).toISOString().slice(0, 10);
+  const midnight = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
+  const dayTtl = Math.max(1, Math.ceil((midnight - now) / 1000));
+  const ipKey = `rl:${bucket}:ip:${clientIp(req.headers)}`;
+  const gKey = `rl:${bucket}:global:${day}`;
+  const member = `${now}:${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    const fetchFn = opts.fetchFn ?? fetch;
+    const res = await fetchFn(cfg.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify([
+        "EVAL", SHARED_SCRIPT, 2, ipKey, gKey,
+        now, rule.windowMs, rule.limit, dailyCap, member, dayTtl,
+      ]),
+      signal: AbortSignal.timeout(800),
+    });
+    if (!res.ok) throw new Error(`redis ${res.status}`);
+    const data = (await res.json()) as { result?: unknown; error?: string };
+    if (data.error || !Array.isArray(data.result)) throw new Error("redis bad reply");
+    const [allowed, retry, scope, remaining] = data.result as [number, number, string, number];
+    return {
+      allowed: allowed === 1,
+      limit: rule.limit,
+      remaining: Number(remaining) || 0,
+      retryAfterSeconds: allowed === 1 ? 0 : Math.max(1, Number(retry) || 1),
+      scope: scope === "global" ? "global" : "ip",
+      mode: "shared",
+    };
+  } catch {
+    if (env.RATE_LIMIT_FAIL_CLOSED === "1") {
+      return {
+        allowed: false, limit: rule.limit, remaining: 0,
+        retryAfterSeconds: 60, scope: "global", mode: "shared",
+      };
+    }
+    return { ...checkRateLimit(req, bucket, rule, now), scope: "ip", mode: "per-instance" };
+  }
+}
+
 /** Shared 429 body/headers shape for the Genie routes. */
 export function rateLimitBody(result: RateLimitResult): {
   error: string;
   reason: string;
   retryAfterSeconds: number;
+  scope: string;
 } {
   return {
     error: "rate_limited",
-    reason: "too_many_requests",
+    reason: result.scope === "global" ? "daily_limit" : "too_many_requests",
     retryAfterSeconds: result.retryAfterSeconds,
+    scope: result.scope ?? "ip",
   };
 }
 
@@ -142,8 +298,12 @@ export function rateLimitBody(result: RateLimitResult): {
 export function rateLimitResponse(result: RateLimitResult): Response {
   return new Response(
     JSON.stringify({
-      error: `Too many requests — wait ${result.retryAfterSeconds}s and retry.`,
+      error:
+        result.scope === "global"
+          ? "Today's free-tier fair-use allowance for this feature is used up — please try again tomorrow."
+          : `Too many requests — wait ${result.retryAfterSeconds}s and retry.`,
       reason: "rate_limited",
+      scope: result.scope ?? "ip",
       retryAfterSeconds: result.retryAfterSeconds,
     }),
     {

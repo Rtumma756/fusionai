@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
-import { checkRateLimit, rateLimitBody } from "@/lib/rate-limit";
+import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -78,7 +78,7 @@ export async function POST(req: Request): Promise<NextResponse> {
   // 429 before any model call. Normal Talk use is far below this.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "sentence");
-  const limit = checkRateLimit(req, "genie-ask");
+  const limit = await checkRateLimitShared(req, "genie-ask");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
       status: 429,
