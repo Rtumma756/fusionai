@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
+import {
+  checkRateLimitShared,
+  rateLimitBody,
+  sharedLimiterConfigured,
+} from "@/lib/rate-limit";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -169,5 +173,8 @@ export async function POST(req: Request): Promise<NextResponse> {
 
 /** Lightweight configured check — mints no token, calls no upstream. */
 export async function GET(): Promise<NextResponse> {
-  return NextResponse.json({ configured: Boolean(process.env.GEMINI_API_KEY) });
+  return NextResponse.json({
+    configured: Boolean(process.env.GEMINI_API_KEY),
+    sharedLimiter: sharedLimiterConfigured(),
+  });
 }

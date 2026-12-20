@@ -108,7 +108,7 @@ test("api/genie-live-token: reports unconfigured without a key (local build)", a
 }) => {
   const get = await request.get("/api/genie-live-token");
   expect(get.ok()).toBeTruthy();
-  expect(await get.json()).toEqual({ configured: false });
+  expect(await get.json()).toEqual({ configured: false, sharedLimiter: false });
 });
 
 // --- Landing page (front door at /) + app page (/app) --------------------

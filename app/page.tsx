@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CHAT_MODELS, MAX_MODELS_PER_PROMPT } from "@/lib/models";
 import { MAX_FILE_BYTES } from "@/lib/docs/limits";
+import { sharedLimiterConfigured } from "@/lib/rate-limit";
 
 /**
  * FusionAI front door (W6 landing page pattern — see
@@ -176,8 +177,10 @@ export default function Landing() {
           <p>
             Free tiers only. No account, no card, no capped free minutes.
             Your documents stay in your browser. Fair-use limits apply
-            per visitor — counted across the whole app when the shared
-            limiter is connected, with a daily ceiling per feature —
+            per visitor
+            {sharedLimiterConfigured()
+              ? " — normally counted across the whole app by a shared limiter, with a daily ceiling per feature —"
+              : " — counted per server instance on this deployment —"}
             but that is not a guaranteed spend cap, so a busy free
             tier can still run out for the day. When it does, the app
             says so plainly instead of pretending.

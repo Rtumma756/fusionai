@@ -47,6 +47,19 @@ function loadHistory(): Conversation[] {
 }
 
 export default function ChatPlayground() {
+  const [sharedLimiter, setSharedLimiter] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/genie-live-token")
+      .then((r) => r.json())
+      .then((d) => {
+        if (live) setSharedLimiter(d?.sharedLimiter === true);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const [selected, setSelected] = useState<string[]>([
     "gemini-lite",
     "groq-oss",
@@ -227,9 +240,11 @@ export default function ChatPlayground() {
             <summary>Learn more</summary>
             <p>
               Limits apply and answers may be rate-limited: each visitor
-              gets a per-minute fair-use allowance, counted across the
-              whole app when the shared limiter is connected, with a
-              daily fair-use ceiling per feature. It is still not a
+              gets a per-minute fair-use allowance
+              {sharedLimiter
+                ? ", normally counted across the whole app by a shared limiter, with a daily fair-use ceiling per feature"
+                : ", counted per server instance on this deployment"}
+              . It is still not a
               guaranteed spend cap — free tiers can still run out.
               Free tiers may use prompts for training.
             </p>

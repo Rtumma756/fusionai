@@ -210,10 +210,10 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     — needs its own nonce/hash design, not 'unsafe-inline' theatre.
     Honest copy: per-visitor fair-use allowance, explicitly not a
     guaranteed global cap (landing, Chat sidebar, Genie limits
-    answer). Auth + shared-limiter design (not built, no
-    provisioning): `docs/auth-and-shared-limiter-design.md` —
-    verified Dec 20 the project has NO KV/Upstash/DB env, only the
-    three free provider keys.
+    answer). Auth design + shared limiter:
+    `docs/auth-and-shared-limiter-design.md` — shared limiter
+    built and, Dec 20, provisioned free Preview-only and proven
+    live (see Known risk); auth still unbuilt/unapproved.
 11. **Live model allowlist (Dec 19, 2026 slice, Preview only).**
     Gemini 4 Live primary with seamless gemini-3.8-live fallback
     (same voice "Kore"); the token route mints ONLY for those two
@@ -228,23 +228,36 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   (item 10 above), but that state is per server instance, resets on
   cold start/redeploy, and is not shared across instances — it
   blunts one IP's burst, it is not a global cap. All seven API
-  routes now carry the per-IP limiter (item 10), but there is still
-  no auth and no shared/distributed cap. Dec 20 request guards
-  (item 12) close cross-site browser abuse and unbounded-body /
-  history token burn, but a non-browser client is still bounded
-  only by the per-instance limiter. Any future paid tier or linked card
+  routes now carry the limiter (item 10); there is still no auth.
+  Dec 20 request guards (item 12) close cross-site browser abuse
+  and unbounded-body / history token burn. On Preview the shared
+  Redis limiter now bounds non-browser clients too; production
+  remains per-instance only until KV is provisioned there. Any future paid tier or linked card
   MUST land with auth + a shared/distributed limiter first
   (design: `docs/auth-and-shared-limiter-design.md`). Dec 20,
   2026: Rakesh approved free Upstash provisioning; the shared
   limiter code is built (all 7 routes, per-IP sliding window +
   global daily ceiling in Redis when `KV_REST_API_*` is set,
   fail-open to per-instance otherwise — documented in
-  `lib/rate-limit.ts`, still NOT a guaranteed spend cap), but
-  the marketplace resource itself is NOT yet provisioned (no
-  connector/API route; needs one live-browser step, free plan
-  verified no payment method required). Until connected +
-  Preview redeployed + live burst re-verified, protection is
-  exactly the per-instance limiter above.
+  `lib/rate-limit.ts`, still NOT a guaranteed spend cap).
+  Dec 20, 2026 later: free Upstash resource
+  `upstash-kv-green-kite` (iad1, no card) provisioned Preview-only
+  (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, target preview only);
+  Preview redeployed and live burst PROVED shared counting:
+  convert global daily ceiling hit at exactly 200 allowed
+  (65 earlier + 135 in final burst), then 429 scope=global.
+  Actual 429 body: `{"error":"Today's free-tier fair-use
+  allowance for this feature is used up — please try again
+  tomorrow.","reason":"rate_limited","scope":"global",...}` —
+  scope=global can only come from the Redis script (per-instance
+  fallback has no daily counter; RATE_LIMIT_FAIL_CLOSED unset on
+  Preview), so shared Redis counting is proven; instance spread
+  was not directly logged, and per-IP follows from the same
+  atomic EVAL. Copy is conditional on sharedLimiterConfigured()
+  so it stays true per-environment, with "normally" for the
+  fail-open case. PROMOTION CHECKLIST: provision production KV
+  -> redeploy production -> live burst re-verify -> only then
+  promote. Still no auth, still NOT a guaranteed spend cap.
   (Product-ideas finding, Nov 21, 2026; narrowed Dec 19–20, 2026,
   not closed.)
 

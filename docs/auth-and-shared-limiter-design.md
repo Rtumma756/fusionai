@@ -1,16 +1,12 @@
-# FusionAI — auth + shared limiter design (not built)
+# FusionAI — auth + shared limiter design (limiter built + Preview-proven; auth not built)
 
 Status: shared-limiter code built Dec 20, 2026 after Rakesh's
-9:44 a.m. approval of free Upstash provisioning; provisioning
-itself is NOT done — the Vercel connector exposes no marketplace
-create/provision tool (only list plans/configurations), and the
-native `vercel integration add upstash/upstash-kv` CLI needs its
-own login, so it needs one live-browser marketplace step (free
-plan `free`, paymentMethodRequired=false, 500k commands/month,
-verified via list_integration_billing_plans Dec 20). Until the
-resource is connected, the code runs the per-instance fallback.
-Auth remains unbuilt and unapproved. FusionAI stays free, no
-account, no card (QUALITY-BAR standing rule 1).
+9:44 a.m. approval; free Upstash resource provisioned
+Preview-only later that day and proven live (see final
+section). Production has no KV env yet and runs the
+per-instance fallback. Auth remains unbuilt and unapproved.
+FusionAI stays free, no account, no card (QUALITY-BAR
+standing rule 1).
 
 ## Built (Preview slice, Dec 20 2026)
 
@@ -89,3 +85,25 @@ account, no card (QUALITY-BAR standing rule 1).
   guaranteed global cap (landing, Chat sidebar, Genie answers).
 - Astra review would help validate the Upstash-vs-Neon choice
   and the fail-closed cap thresholds before provisioning.
+
+
+## Provisioned + proven (Dec 20, 2026)
+
+Free Upstash resource `upstash-kv-green-kite` (iad1, no card)
+connected Preview-only; `KV_REST_API_*` env target=preview.
+Live burst on the redeployed Preview: convert route allowed
+exactly 200 requests for the day (65 earlier probes + 135 in
+the final no-keep-alive parallel burst), then refused with
+429 body `{"error":"Today's free-tier fair-use allowance for
+this feature is used up — please try again tomorrow.",
+"reason":"rate_limited","scope":"global",
+"retryAfterSeconds":31716}`. scope=global can only originate
+from the Redis script (per-instance fallback has no daily
+counter; RATE_LIMIT_FAIL_CLOSED is unset on Preview), so
+shared Redis counting is proven; instance spread was not
+directly logged. Per-IP 429 could not be isolated from the
+test VM (egress IP rotates per connection), but per-IP and
+global are checked in the same atomic EVAL, so per-IP
+counting in Redis follows.
+Production still has no KV env — provision before any
+promotion, or the shared-limiter copy would be false there.

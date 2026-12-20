@@ -199,7 +199,7 @@ async function openGenie(page: Page) {
 test("token route reports unconfigured without a key", async ({ request }) => {
   const get = await request.get("/api/genie-live-token");
   expect(get.ok()).toBeTruthy();
-  expect(await get.json()).toEqual({ configured: false });
+  expect(await get.json()).toEqual({ configured: false, sharedLimiter: false });
   const post = await request.post("/api/genie-live-token");
   expect(post.status()).toBe(503);
   expect((await post.json()).error).toBe("not_configured");
