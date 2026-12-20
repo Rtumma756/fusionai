@@ -16,7 +16,10 @@
  * global daily ceiling per route. Until that resource is
  * provisioned, and whenever Redis is unreachable, it falls back
  * to the per-instance limiter below (fail-open to per-instance,
- * see checkRateLimitShared). Either way this is a fair-use
+ * see checkRateLimitShared). Counters are namespaced by
+ * environment (rateLimitNamespace): Preview and Production share
+ * one Redis resource, so without the namespace a Preview burst
+ * would consume Production's daily ceilings. Either way this is a fair-use
  * allowance, NOT a guaranteed spend cap: a Redis outage, a
  * missing resource, or many distinct IPs can still exhaust a
  * free tier. Auth is still required before any paid tier/card.
@@ -171,6 +174,48 @@ export function sharedLimiterConfigured(
   return redisConfig(env) !== null;
 }
 
+/**
+ * Environment namespace for shared counters. Preview and
+ * Production point at the SAME Upstash resource, so every Redis
+ * key carries this segment — otherwise Preview test bursts eat
+ * Production's per-IP windows and global daily ceilings (and
+ * vice versa).
+ *
+ * Resolution: explicit RATE_LIMIT_NAMESPACE override first, then
+ * Vercel's VERCEL_TARGET_ENV (production/preview/development or a
+ * custom environment name), then VERCEL_ENV. NODE_ENV is
+ * deliberately NOT consulted: a Preview build also runs with
+ * NODE_ENV=production, so trusting it would namespace Preview
+ * counters as production — the exact collision this prevents.
+ * When nothing identifies the environment the namespace is
+ * "unknown", never "production": an unidentified deployment
+ * (local run, another host) must not consume Production's
+ * allowance. The value is sanitised to a single key segment so
+ * an override cannot inject extra `:` segments or collide with
+ * another bucket's keys.
+ */
+export function rateLimitNamespace(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  // First non-empty candidate wins, so an empty-string override
+  // cannot shadow the real environment; a non-empty value that
+  // sanitises to nothing still lands on "unknown" below rather
+  // than falling through to a later (possibly production) value.
+  const raw = (
+    [env.RATE_LIMIT_NAMESPACE, env.VERCEL_TARGET_ENV, env.VERCEL_ENV].find(
+      (v) => v !== undefined && v.trim() !== "",
+    ) ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const clean = raw
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "");
+  return clean || "unknown";
+}
+
 /* One atomic EVAL: prune + count the visitor's sliding window,
  * check the route's global daily ceiling, record only if both
  * pass — so a refused request consumes neither allowance and
@@ -235,8 +280,9 @@ export async function checkRateLimitShared(
   const day = new Date(now).toISOString().slice(0, 10);
   const midnight = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
   const dayTtl = Math.max(1, Math.ceil((midnight - now) / 1000));
-  const ipKey = `rl:${bucket}:ip:${clientIp(req.headers)}`;
-  const gKey = `rl:${bucket}:global:${day}`;
+  const ns = rateLimitNamespace(env);
+  const ipKey = `rl:${ns}:${bucket}:ip:${clientIp(req.headers)}`;
+  const gKey = `rl:${ns}:${bucket}:global:${day}`;
   const member = `${now}:${Math.random().toString(36).slice(2, 10)}`;
   try {
     const fetchFn = opts.fetchFn ?? fetch;

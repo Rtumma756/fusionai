@@ -8,6 +8,7 @@ import { test, expect } from "@playwright/test";
 import {
   checkRateLimitShared,
   sharedLimiterConfigured,
+  rateLimitNamespace,
   DAILY_CAPS,
   RATE_LIMITS,
 } from "../lib/rate-limit";
@@ -97,6 +98,70 @@ test("shared: Redis failure fail-opens to per-instance; fail-closed flag refuses
   expect(closed.allowed).toBe(false);
   expect(closed.scope).toBe("global");
   expect(closed.retryAfterSeconds).toBe(60);
+});
+
+test("namespace: resolves preview vs production, safe default never production", () => {
+  expect(rateLimitNamespace({ VERCEL_ENV: "preview" })).toBe("preview");
+  expect(rateLimitNamespace({ VERCEL_ENV: "production" })).toBe("production");
+  expect(rateLimitNamespace({ VERCEL_TARGET_ENV: "production", VERCEL_ENV: "preview" })).toBe("production");
+  // Explicit override wins and is sanitised to one key segment.
+  expect(rateLimitNamespace({ RATE_LIMIT_NAMESPACE: "Staging:EU", VERCEL_ENV: "production" })).toBe("staging-eu");
+  expect(rateLimitNamespace({ RATE_LIMIT_NAMESPACE: "  qa_1  " })).toBe("qa_1");
+  // Unidentified environment must not consume production's allowance.
+  expect(rateLimitNamespace({})).toBe("unknown");
+  expect(rateLimitNamespace({ RATE_LIMIT_NAMESPACE: ":::" })).toBe("unknown");
+  // Empty-string values do not shadow the real environment.
+  expect(rateLimitNamespace({ RATE_LIMIT_NAMESPACE: "", VERCEL_ENV: "preview" })).toBe("preview");
+  expect(rateLimitNamespace({ VERCEL_TARGET_ENV: " ", VERCEL_ENV: "production" })).toBe("production");
+  // A Preview build runs NODE_ENV=production — never trust it.
+  expect(rateLimitNamespace({ NODE_ENV: "production" })).toBe("unknown");
+});
+
+test("namespace: preview and production use distinct ip + global keys", async () => {
+  const { fetchFn, calls } = mockRedis();
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const base = { fetchFn, rule: { limit: 100, windowMs: 60_000 }, dailyCap: 100, now };
+  await checkRateLimitShared(req("198.51.100.20"), "chat", { ...base, env: { ...ENV, VERCEL_ENV: "preview" } });
+  await checkRateLimitShared(req("198.51.100.20"), "chat", { ...base, env: { ...ENV, VERCEL_ENV: "production" } });
+  const keys = calls.map((c) => [c[3], c[4]]);
+  expect(keys[0]).toEqual(["rl:preview:chat:ip:198.51.100.20", "rl:preview:chat:global:2026-12-20"]);
+  expect(keys[1]).toEqual(["rl:production:chat:ip:198.51.100.20", "rl:production:chat:global:2026-12-20"]);
+  expect(keys[0]).not.toEqual(keys[1]);
+});
+
+test("namespace: exhausting preview global ceiling does not consume production's", async () => {
+  const { fetchFn, counters } = mockRedis();
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const base = { fetchFn, rule: { limit: 100, windowMs: 60_000 }, dailyCap: 2, now };
+  const preview = { ...base, env: { ...ENV, VERCEL_ENV: "preview" } };
+  const production = { ...base, env: { ...ENV, VERCEL_ENV: "production" } };
+  // Preview burst uses up its whole daily ceiling, then is refused.
+  expect((await checkRateLimitShared(req("198.51.100.31"), "convert", preview)).allowed).toBe(true);
+  expect((await checkRateLimitShared(req("198.51.100.32"), "convert", preview)).allowed).toBe(true);
+  const refused = await checkRateLimitShared(req("198.51.100.33"), "convert", preview);
+  expect(refused.allowed).toBe(false);
+  expect(refused.scope).toBe("global");
+  // Production still has its full, untouched ceiling.
+  expect((await checkRateLimitShared(req("198.51.100.31"), "convert", production)).allowed).toBe(true);
+  expect((await checkRateLimitShared(req("198.51.100.32"), "convert", production)).allowed).toBe(true);
+  const prodRefused = await checkRateLimitShared(req("198.51.100.33"), "convert", production);
+  expect(prodRefused.allowed).toBe(false);
+  expect(prodRefused.scope).toBe("global");
+  expect(counters.get("rl:preview:convert:global:2026-12-20")).toBe(2);
+  expect(counters.get("rl:production:convert:global:2026-12-20")).toBe(2);
+});
+
+test("namespace: preview per-IP window does not refuse the same IP in production", async () => {
+  const { fetchFn } = mockRedis();
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  const base = { fetchFn, rule: { limit: 1, windowMs: 60_000 }, dailyCap: 100, now };
+  const preview = { ...base, env: { ...ENV, VERCEL_ENV: "preview" } };
+  const production = { ...base, env: { ...ENV, VERCEL_ENV: "production" } };
+  expect((await checkRateLimitShared(req("198.51.100.40"), "chat", preview)).allowed).toBe(true);
+  const refused = await checkRateLimitShared(req("198.51.100.40"), "chat", preview);
+  expect(refused.allowed).toBe(false);
+  expect(refused.scope).toBe("ip");
+  expect((await checkRateLimitShared(req("198.51.100.40"), "chat", production)).allowed).toBe(true);
 });
 
 test("shared: every API bucket has a per-minute rule and a daily cap within free commands", () => {

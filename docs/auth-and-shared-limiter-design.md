@@ -107,3 +107,29 @@ global are checked in the same atomic EVAL, so per-IP
 counting in Redis follows.
 Production still has no KV env — provision before any
 promotion, or the shared-limiter copy would be false there.
+
+## Environment namespace (Dec 20, 2026, Preview slice)
+
+Once Production KV is provisioned from the same Upstash
+resource, Preview and Production would share every counter:
+a Preview burst test could exhaust Production's global daily
+ceilings (and per-IP windows) for the rest of the day. Fix:
+every Redis key is namespaced by environment —
+`rl:<namespace>:<bucket>:ip:<ip>` and
+`rl:<namespace>:<bucket>:global:<day>` — where the namespace
+resolves RATE_LIMIT_NAMESPACE (explicit override) →
+VERCEL_TARGET_ENV → VERCEL_ENV → "unknown". NODE_ENV is never
+trusted (Preview builds run NODE_ENV=production), and the
+default is never "production", so an unidentified deployment
+cannot consume Production's allowance. Limits, daily ceilings,
+429 scope/body and fail-open behaviour are unchanged. Mock-
+Redis tests prove preview/production keys are distinct and
+exhausting one environment's ceiling leaves the other's
+untouched (`tests/shared-rate-limit.spec.ts`). One-time
+effect on deploy: namespaced keys start fresh, so that day's
+already-consumed shared counts do not carry over. Preview
+only until a separate promotion approval. The protection is
+effective as soon as Preview runs this build — Preview writes
+only `rl:preview:...` keys — while Production keeps its
+existing un-namespaced keys until it receives the same build
+on promotion, then switches to `rl:production:...`.

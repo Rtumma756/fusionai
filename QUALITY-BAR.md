@@ -258,6 +258,17 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   fail-open case. PROMOTION CHECKLIST: provision production KV
   -> redeploy production -> live burst re-verify -> only then
   promote. Still no auth, still NOT a guaranteed spend cap.
+  Dec 20, 2026 namespace fix (Preview slice): with Preview and
+  Production sharing one Upstash resource, un-namespaced keys
+  let Preview bursts consume Production's daily ceilings.
+  Counters are now keyed `rl:<env>:<bucket>:...` (namespace =
+  RATE_LIMIT_NAMESPACE override → VERCEL_TARGET_ENV →
+  VERCEL_ENV → "unknown", never NODE_ENV, never defaulting to
+  production); limits/ceilings/429/fail-open unchanged, mock-
+  Redis tests prove distinct keys and no cross-consumption.
+  Effective for Preview bursts as soon as Preview runs it;
+  Production switches to `rl:production:...` only when this
+  build is promoted (separate approval).
   (Product-ideas finding, Nov 21, 2026; narrowed Dec 19–20, 2026,
   not closed.)
 
