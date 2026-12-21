@@ -6,12 +6,17 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 20, 2026 (request-guard slice: same-origin checks,
-bounded bodies, chat-history budget, security headers, honest
-fair-use copy; Dec 19 rate limits + iOS push-to-talk before it —
-Preview only, NOT promoted to production; production below is
-unchanged until a separate promotion approval).
-Live: https://ai-fiesta-prototype.vercel.app
+Last updated: Dec 21, 2026 (audit/fix slice on Preview only, NOT
+promoted: Beta labels, safe CSP subset + DENY framing + COOP,
+44px touch targets, focus-visible — see item 13 under Genie and
+`docs/QA-REPORT-2026-12-21-audit.md`).
+Production state: the Dec 19–20 slices (per-IP + shared Upstash
+limiter with `rl:<env>:` namespacing, request guards, iOS
+push-to-talk) ARE promoted to production (namespace limiter
+promoted Dec 20–21, main @ c0fb38e). Promotion of any later slice
+still needs its own separate approval; Preview ≠ production.
+Live: https://ai-fiesta-prototype.vercel.app (also
+fusionai-rtumma756.vercel.app)
 Repo: https://github.com/Rtumma756/fusionai (Vercel Hobby, $0)
 
 ## Standing rules (never drop)
@@ -173,7 +178,7 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
    IndexedDB, and Genie holds no persisted history key.
 8. **Mobile-fit.** 390px panel opens with no horizontal overflow.
 9. **iOS push-to-talk browser-voice fallback (Dec 19, 2026 slice,
-   Preview only).** iOS Safari allows recognition.start() only from
+   promoted to production Dec 20–21).** iOS Safari allows recognition.start() only from
    a user gesture and ignores `continuous`, so on iPhone/iPad
    (including iPadOS desktop UA) Talk never auto-starts or
    timer-restarts: "Tap to talk" per utterance, mic primed with
@@ -185,18 +190,19 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
    with stubbed recognition in Chromium; real iPhone mic behaviour
    is **[phone test]**.
 10. **Per-IP rate limiting on the Genie routes (Dec 19, 2026 slice,
-    Preview only).** In-memory sliding window, no accounts/auth
+    promoted to production Dec 20–21).** In-memory sliding window, no accounts/auth
     wall (demo stays open): `/api/genie-live-token` and
     `/api/genie-ask` 15/min/IP, `/api/genie-tts` 30/min/IP; honest
     429 `{error:"rate_limited"}` + `Retry-After`, refused requests
     do not extend the wait, other IPs unaffected. Extended Dec 19
-    (follow-on, Preview only) to the Chat/Docs routes: `/api/chat`
+    (follow-on, promoted with it) to the Chat/Docs routes: `/api/chat`
     30/min/IP (one prompt fans out to ≤3 columns = 10 prompts/min),
     `/api/edit` 15/min/IP, `/api/convert` + `/api/parse-pdf`
     10/min/IP; those clients surface `error` verbatim, so their 429
     is a plain sentence + `reason:"rate_limited"` + `Retry-After`,
     refused before any provider/quota spend.
-12. **Request guards (Dec 20, 2026 slice, Preview only).** All 7 API
+12. **Request guards (Dec 20, 2026 slice, promoted to production
+    Dec 20–21).** All 7 API
     routes refuse cross-origin browser POSTs (403 `cross_origin`;
     no-Origin clients pass and stay bounded by the limiter — never
     claim otherwise), JSON bodies are byte-capped *while reading*
@@ -205,20 +211,42 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     413s, and /api/chat trims history to a 32,000-char total budget
     (oldest turns dropped, newest kept) so oversized "history"
     cannot burn provider tokens. Security headers on every
-    response (nosniff, SAMEORIGIN framing, strict referrer,
-    microphone=(self), camera/geolocation/payment off). No CSP yet
-    — needs its own nonce/hash design, not 'unsafe-inline' theatre.
+    response (nosniff, framing denial, strict referrer,
+    microphone=(self), camera/geolocation/payment off). CSP subset
+    added Dec 21 (item 13); a script-src policy still needs its own
+    nonce/hash design, not 'unsafe-inline' theatre.
     Honest copy: per-visitor fair-use allowance, explicitly not a
     guaranteed global cap (landing, Chat sidebar, Genie limits
     answer). Auth design + shared limiter:
     `docs/auth-and-shared-limiter-design.md` — shared limiter
     built and, Dec 20, provisioned free Preview-only and proven
     live (see Known risk); auth still unbuilt/unapproved.
-11. **Live model allowlist (Dec 19, 2026 slice, Preview only).**
+11. **Live model allowlist (Dec 19, 2026 slice, promoted to
+    production Dec 20–21).**
     Gemini 4 Live primary with seamless gemini-3.8-live fallback
     (same voice "Kore"); the token route mints ONLY for those two
     models — any other model is 400 `model_not_allowed`, so a token
     can never be pointed at an arbitrary/paid model.
+
+13. **Audit fixes (Dec 21, 2026 slice, Preview only — NOT promoted).**
+    Beta label in title/metadata, landing badge/brand/footer and
+    the /app badge (standing rule: all products are Beta; it was
+    missing). Safe CSP subset on every response
+    (`frame-ancestors 'none'; base-uri 'self'; object-src 'none';
+    form-action 'self'` — cannot break Next inline bootstrap,
+    Genie Live websockets, BYOK direct-provider fetches or
+    on-device WebLLM), `X-Frame-Options: DENY` (was SAMEORIGIN;
+    no embed use case), `Cross-Origin-Opener-Policy: same-origin`.
+    Touch targets raised to >=44px (mode switcher at all widths,
+    column Stop/Copy, history close, Home link, landing nav links,
+    Genie close/FAB/talk/summary, Bootstrap buttons incl. btn-sm,
+    expandable summaries) and a global `:focus-visible` outline.
+    Regression: `tests/audit-20261221.spec.ts` (headers, Beta,
+    favicon/metadata, zero overflow at 390/768/834/1280 across
+    landing/chat/docs/Genie panel, touch targets, bounded API
+    refusals). Residuals: no script-src/connect-src CSP yet, no
+    auth, fail-open limiter is not a guaranteed spend cap, real
+    iPhone mic **[phone test]** unclaimed.
 
 ## Known risk — not a good aspect (do not hide it)
 
@@ -230,9 +258,10 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   blunts one IP's burst, it is not a global cap. All seven API
   routes now carry the limiter (item 10); there is still no auth.
   Dec 20 request guards (item 12) close cross-site browser abuse
-  and unbounded-body / history token burn. On Preview the shared
-  Redis limiter now bounds non-browser clients too; production
-  remains per-instance only until KV is provisioned there. Any future paid tier or linked card
+  and unbounded-body / history token burn. The shared Redis
+  limiter (promoted to production Dec 20–21) bounds non-browser
+  clients too, namespaced `rl:<env>:` so Preview bursts cannot
+  consume production ceilings. Any future paid tier or linked card
   MUST land with auth + a shared/distributed limiter first
   (design: `docs/auth-and-shared-limiter-design.md`). Dec 20,
   2026: Rakesh approved free Upstash provisioning; the shared
@@ -250,14 +279,15 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   allowance for this feature is used up — please try again
   tomorrow.","reason":"rate_limited","scope":"global",...}` —
   scope=global can only come from the Redis script (per-instance
-  fallback has no daily counter; RATE_LIMIT_FAIL_CLOSED unset on
-  Preview), so shared Redis counting is proven; instance spread
-  was not directly logged, and per-IP follows from the same
-  atomic EVAL. Copy is conditional on sharedLimiterConfigured()
-  so it stays true per-environment, with "normally" for the
-  fail-open case. PROMOTION CHECKLIST: provision production KV
-  -> redeploy production -> live burst re-verify -> only then
-  promote. Still no auth, still NOT a guaranteed spend cap.
+  fallback has no daily counter), so shared Redis counting is
+  proven; instance spread was not directly logged, and per-IP
+  follows from the same atomic EVAL. Copy is conditional on
+  sharedLimiterConfigured() so it stays true per-environment,
+  with "normally" for the fail-open case. Production KV was
+  provisioned and the shared + namespaced limiter promoted to
+  production Dec 20–21 (main @ c0fb38e). Still no auth, still
+  NOT a guaranteed spend cap: on Redis failure it fails open to
+  per-instance counting.
   Dec 20, 2026 namespace fix (Preview slice): with Preview and
   Production sharing one Upstash resource, un-namespaced keys
   let Preview bursts consume Production's daily ceilings.
@@ -266,9 +296,9 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   VERCEL_ENV → "unknown", never NODE_ENV, never defaulting to
   production); limits/ceilings/429/fail-open unchanged, mock-
   Redis tests prove distinct keys and no cross-consumption.
-  Effective for Preview bursts as soon as Preview runs it;
-  Production switches to `rl:production:...` only when this
-  build is promoted (separate approval).
+  Promoted to production Dec 20–21: production counts under
+  `rl:production:...`, Preview under its own namespace — the
+  two can no longer consume each other's ceilings.
   (Product-ideas finding, Nov 21, 2026; narrowed Dec 19–20, 2026,
   not closed.)
 
@@ -290,8 +320,8 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
   stubbed transport + fake token. The Live path against the real key,
   mic capture, voice naturalness, and latency are **[phone test]**.
 - **User's word Dec 2:** "will come back to fusion AI later.. for
-  now genie is ok" — no further FusionAI work is queued until he
-  returns to it.
+  now genie is ok" — superseded Dec 21, 2026: Rakesh approved
+  this audit/fix round (Preview only, promotion separate).
 
 ## Phone-test items (never claim verified without his phone)
 
@@ -314,7 +344,11 @@ suite is green.**
 - Automated gate: `npm test` (Playwright: `tests/genie.spec.ts` +
   `tests/regression.spec.ts` + `tests/genie-ios-rate-limit.spec.ts`)
   against a local production build.
-  Dec 20, 2026: request-guard suite added (`tests/request-guard.spec.ts`);
+  Dec 21, 2026: audit suite added (`tests/audit-20261221.spec.ts`);
+  full run **94/94 green** on the local production build
+  (`FUSIONAI_TEST_PORT=3107 npm test`), `npx tsc --noEmit` clean,
+  `npm run build` passing. Dec 20, 2026: request-guard suite
+  added (`tests/request-guard.spec.ts`);
   Dec 19, 2026: **50/50 green** (19 genie + 15 regression + 16
   iOS/rate-limit incl. 4 Chat/Docs burst tests; was 46/46 earlier Dec 19), plus `npx tsc --noEmit` clean
   and `npm run build` passing. One docs-toast overlap test flaked

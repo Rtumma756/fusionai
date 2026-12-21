@@ -212,7 +212,7 @@ test("security headers present on landing and app", async ({ request }) => {
     expect(res.status()).toBe(200);
     const h = res.headers();
     expect(h["x-content-type-options"]).toBe("nosniff");
-    expect(h["x-frame-options"]).toBe("SAMEORIGIN");
+    expect(h["x-frame-options"]).toBe("DENY");
     expect(h["referrer-policy"]).toContain("strict-origin");
     expect(h["permissions-policy"]).toContain("microphone=(self)");
     expect(h["permissions-policy"]).toContain("camera=()");

@@ -102,7 +102,7 @@ export default function Landing() {
   return (
     <div className="landing">
       <header className="landing-nav">
-        <span className="landing-brand">FusionAI</span>
+        <span className="landing-brand">FusionAI <span className="beta-tag">Beta</span></span>
         <nav className="landing-links" aria-label="Page sections">
           <a href="#how">How it works</a>
           <a href="#features">Features</a>
@@ -114,7 +114,7 @@ export default function Landing() {
 
       <main>
         <section className="landing-hero" aria-label="What FusionAI does">
-          <p className="landing-badge">Free · No account · No card</p>
+          <p className="landing-badge">Beta · Free · No account · No card</p>
           <h1>Ask once. Compare free AI answers side by side.</h1>
           <p className="landing-value">
             Chat with free AI models together, or edit documents with AI —
@@ -192,12 +192,12 @@ export default function Landing() {
           <Link href="/app" className="landing-cta-primary">
             Launch app
           </Link>
-          <p className="landing-close-note">Free · No account · No card</p>
+          <p className="landing-close-note">Beta · Free · No account · No card</p>
         </section>
       </main>
 
       <footer className="landing-footer">
-        <span>FusionAI — free multi-model chat &amp; document studio.</span>
+        <span>FusionAI (Beta) — free multi-model chat &amp; document studio.</span>
       </footer>
     </div>
   );

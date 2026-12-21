@@ -127,7 +127,7 @@ export default function Home() {
       <header className="app-header">
         <div className="brand-row">
           <h1>FusionAI</h1>
-          <span className="free-badge">Free tier · No card</span>
+          <span className="free-badge">Beta · Free tier · No card</span>
           <div
             className="mode-switcher"
             role="tablist"

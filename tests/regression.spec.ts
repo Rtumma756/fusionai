@@ -120,17 +120,17 @@ test("landing: hero renders, Launch app opens the app at /app", async ({
   expect(res?.status()).toBe(200);
   // Nav brand (a span, not a heading — the page's one h1 is the hero
   // headline below).
-  await expect(page.locator(".landing-brand")).toHaveText("FusionAI");
+  await expect(page.locator(".landing-brand")).toHaveText("FusionAI Beta");
   await expect(
     page.getByRole("heading", {
       name: /Ask once\. Compare free AI answers side by side\./,
     }),
   ).toBeVisible();
   // Free note + proof strip (figures derived from the registry).
-  // The same "Free · No account · No card" line also closes the page,
+  // The same "Beta · Free · No account · No card" line also closes the page,
   // so assert on the hero badge, not a bare text match.
   await expect(page.locator(".landing-badge")).toHaveText(
-    "Free · No account · No card",
+    "Beta · Free · No account · No card",
   );
   await expect(page.getByText(/documents up to 25 MB/)).toBeVisible();
   // How it works in 3 steps, feature cards, closing CTA.

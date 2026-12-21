@@ -8,6 +8,7 @@
   bottom: 16px;
   z-index: 60;
   padding: 12px 20px;
+  min-height: 48px;
   border: none;
   border-radius: 999px;
   background: var(--accent);
@@ -84,7 +85,10 @@
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
-  padding: 4px 6px;
+  /* Dec 21 audit: was ~24px — below the 44px touch minimum. */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 10px;
 }
 
 .voicePath {
@@ -147,6 +151,7 @@
 .talkEnd,
 .talkPtt {
   margin: 0 14px 8px;
+  min-height: 48px;
   padding: 12px;
   border: none;
   border-radius: 8px;
@@ -194,6 +199,9 @@
 }
 
 .learnMore summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   cursor: pointer;
   color: var(--accent);
   font-weight: 600;
