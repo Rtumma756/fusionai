@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
  * Access-code unlock notice (Dec 23, 2026 slice).
  *
  * Renders NOTHING unless the server reports the gate is required
- * and this browser is not unlocked — with the gate off (the free
+ * and this browser is not unlocked (or misconfigured, shown as
+ * paused) — with the gate off (the free
  * no-account demo default) the page is byte-for-byte the same
  * experience as before. This is a shared access code, not an
  * account sign-in, and the copy says so.
@@ -30,7 +31,12 @@ export default function AccessGate() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
-        if (data.mode === "required" && !data.authenticated) {
+        if (
+          (data.mode === "required" && !data.authenticated) ||
+          data.mode === "misconfigured"
+        ) {
+          // Misconfigured (incl. an unrecognised mode value) shows
+          // the paused notice instead of hiding while routes 503.
           setState({ kind: "locked", configured: data.configured !== false });
         }
       })

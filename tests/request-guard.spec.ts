@@ -14,10 +14,14 @@ import {
   trimHistoryToCharBudget,
 } from "../lib/request-guard";
 
+/* Unique IP per call in this file's own 10.72.<run>.<n> range —
+ * the old sequential 203.0.113.x range was shared with other spec
+ * files' IPs against the same reused-server limiter store. */
+const runOctet = globalThis.crypto.getRandomValues(new Uint8Array(1))[0];
 let ipCounter = 0;
 function uniqueIp(): string {
   ipCounter += 1;
-  return `203.0.113.${(ipCounter % 250) + 1}`;
+  return `10.72.${runOctet}.${ipCounter}`;
 }
 
 /* ---------------- pure helpers ---------------- */

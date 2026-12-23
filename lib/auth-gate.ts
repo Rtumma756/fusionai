@@ -19,7 +19,13 @@
  * Fail-closed rule: mode=required with a missing/short access code
  * or session secret refuses API routes with 503 instead of silently
  * running open — a half-configured gate must never look enabled
- * while letting everyone through.
+ * while letting everyone through. The same applies to an
+ * UNRECOGNISED FUSIONAI_AUTH_MODE value: only "required" enables
+ * the gate and only empty/"off"/"disabled"/"false"/"0" disable it
+ * (trimmed, case-insensitive); anything else non-empty ("banana",
+ * "on", "true", "1", a typo like "require") is "misconfigured"
+ * and refuses with 503 — an operator who tried to switch the gate
+ * on must never silently get an open deployment.
  *
  * Sessions: HMAC-SHA256-signed, expiring (12h) token in an httpOnly
  * SameSite=Lax cookie (Secure in production). WebCrypto only, so the
@@ -33,7 +39,13 @@ export const SESSION_TTL_SECONDS = 12 * 60 * 60;
 export const MIN_ACCESS_CODE_LENGTH = 12;
 export const MIN_SESSION_SECRET_LENGTH = 32;
 
-export type AuthMode = "off" | "required";
+export type AuthMode = "off" | "required" | "misconfigured";
+
+/** Values (trimmed, lower-cased) that explicitly disable the gate.
+ * Anything non-empty outside this set and "required" is treated as
+ * misconfigured and fails closed — see the header note. */
+const AUTH_OFF_VALUES = new Set(["", "off", "disabled", "false", "0"]);
+
 export type AuthEnv = Record<string, string | undefined>;
 
 export interface AuthConfig {
@@ -45,10 +57,13 @@ export interface AuthConfig {
 }
 
 export function authConfig(env: AuthEnv = process.env): AuthConfig {
+  const rawMode = (env.FUSIONAI_AUTH_MODE ?? "").trim().toLowerCase();
   const mode: AuthMode =
-    (env.FUSIONAI_AUTH_MODE ?? "").trim().toLowerCase() === "required"
+    rawMode === "required"
       ? "required"
-      : "off";
+      : AUTH_OFF_VALUES.has(rawMode)
+        ? "off"
+        : "misconfigured";
   const accessCode = env.FUSIONAI_ACCESS_CODE ?? "";
   const sessionSecret = env.FUSIONAI_SESSION_SECRET ?? "";
   const configured =
@@ -116,17 +131,30 @@ async function hmac(secret: string, message: string): Promise<Uint8Array> {
 /**
  * Token: v1.<expiryEpochSeconds>.<nonce>.<base64url HMAC-SHA256>
  * The nonce makes each issued cookie distinct; the signature covers
- * version + expiry + nonce, so none of them can be edited.
+ * version + expiry + nonce, so none of them can be edited. The
+ * signed message also includes a SHA-256 fingerprint of the access
+ * code (never present in the token itself), so rotating EITHER the
+ * access code OR the session secret revokes every outstanding
+ * session — a leaked code can be killed without waiting out the
+ * 12h TTL. (Tokens issued before this binding existed do not
+ * verify; with the gate flag-off by default there are none in the
+ * wild to preserve.)
  */
+async function codeFingerprint(accessCode: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(accessCode));
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
 export async function createSessionToken(
   env: AuthEnv = process.env,
   now: number = Date.now(),
 ): Promise<string> {
-  const { sessionSecret } = authConfig(env);
+  const { accessCode, sessionSecret } = authConfig(env);
   const exp = Math.floor(now / 1000) + SESSION_TTL_SECONDS;
   const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
   const payload = `v1.${exp}.${nonce}`;
-  const sig = base64UrlEncode(await hmac(sessionSecret, payload));
+  const signed = `${payload}.${await codeFingerprint(accessCode)}`;
+  const sig = base64UrlEncode(await hmac(sessionSecret, signed));
   return `${payload}.${sig}`;
 }
 
@@ -135,7 +163,7 @@ export async function verifySessionToken(
   env: AuthEnv = process.env,
   now: number = Date.now(),
 ): Promise<boolean> {
-  const { configured, sessionSecret } = authConfig(env);
+  const { configured, accessCode, sessionSecret } = authConfig(env);
   if (!configured || !token) return false;
   const parts = token.split(".");
   if (parts.length !== 4 || parts[0] !== "v1") return false;
@@ -143,7 +171,8 @@ export async function verifySessionToken(
   if (!Number.isSafeInteger(exp) || exp <= Math.floor(now / 1000)) return false;
   const presented = base64UrlDecode(parts[3]);
   if (!presented) return false;
-  const expected = await hmac(sessionSecret, parts.slice(0, 3).join("."));
+  const signed = `${parts.slice(0, 3).join(".")}.${await codeFingerprint(accessCode)}`;
+  const expected = await hmac(sessionSecret, signed);
   return timingSafeEqualBytes(presented, expected);
 }
 
@@ -205,8 +234,9 @@ export type AccessGateResult =
 /**
  * Gate every spend route BEFORE the rate limiter / any model call.
  * Mode off (the default) always passes — zero behaviour change for
- * the free demo. Mode required + misconfigured fails closed (503);
- * mode required without a valid session cookie is 401.
+ * the free demo. Mode required but incompletely configured, or an
+ * unrecognised mode value, fails closed (503); mode required
+ * without a valid session cookie is 401.
  */
 export async function checkAccessGate(
   req: Request,

@@ -14,6 +14,19 @@ import { test, expect, type Page } from "@playwright/test";
 import { isIOSLike, recognitionErrorMessage } from "../lib/genie-voice";
 import { checkRateLimit, GENIE_RATE_LIMITS } from "../lib/rate-limit";
 
+/* Unique IP per call in this file's own 10.71.<run>.<n> range.
+ * The old small-range random draws (one octet, 200-250 values)
+ * collided with other spec files' fixed/sequential IPs and with
+ * burst state left in the reused server/worker limiter store by
+ * earlier tests or back-to-back runs (suite flake). A per-run
+ * random octet + per-test counter makes every burst IP fresh. */
+const runOctet = globalThis.crypto.getRandomValues(new Uint8Array(1))[0];
+let ipCounter = 0;
+function uniqueIp(): string {
+  ipCounter += 1;
+  return `10.71.${runOctet}.${ipCounter}`;
+}
+
 /* ---------------- pure helpers ---------------- */
 
 test("isIOSLike: iPhone/iPad/iPod and iPadOS desktop UA; not desktop", () => {
@@ -49,7 +62,7 @@ test("recognition errors are plain; a timer-restart refusal is never a blocked m
 });
 
 test("rate limiter: sliding window per IP, refused requests do not extend the wait", () => {
-  const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
+  const ip = uniqueIp();
   const req = () =>
     new Request("http://localhost/api/genie-ask", {
       headers: { "x-forwarded-for": ip },
@@ -64,7 +77,7 @@ test("rate limiter: sliding window per IP, refused requests do not extend the wa
   expect(refused.retryAfterSeconds).toBeGreaterThan(0);
   // A different IP is unaffected.
   const other = new Request("http://localhost/api/genie-ask", {
-    headers: { "x-forwarded-for": "198.51.100.250" },
+    headers: { "x-forwarded-for": uniqueIp() },
   });
   expect(checkRateLimit(other, "test-bucket", rule, t0 + 3).allowed).toBe(true);
   // After the window slides past, the first IP is allowed again.
@@ -392,10 +405,6 @@ test("desktop: continuous recognition unchanged — auto-start, no tap button, a
 });
 
 /* ---------------- rate limiting (integration) ---------------- */
-
-function uniqueIp(): string {
-  return `203.0.113.${Math.floor(Math.random() * 250) + 1}`;
-}
 
 test("rate limit: genie-live-token bursts get an honest 429 with Retry-After", async ({
   request,

@@ -24,8 +24,10 @@ import {
  * FUSIONAI_AUTH_MODE=required (+ access code + session secret),
  * POST { code } exchanges the shared code for a signed 12h httpOnly
  * session cookie; the 7 spend routes then require that cookie
- * (lib/auth-gate.ts). This is NOT per-user auth — no accounts, no
- * identity — and must never be described as such.
+ * (lib/auth-gate.ts). An unrecognised FUSIONAI_AUTH_MODE value is
+ * misconfigured: status reports it, POST 503s, spend routes 503.
+ * This is NOT per-user auth — no accounts, no identity — and must
+ * never be described as such.
  *
  * No secret material is ever returned: status carries only the
  * mode, whether this browser is unlocked, and whether the gate is

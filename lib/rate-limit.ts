@@ -277,7 +277,28 @@ return {1, 0, 'ok', limit - count - 1}
  * previously fail-closed only covered configured-but-erroring
  * Redis, so forgetting to provision it silently fail-opened,
  * exactly the paid-tier hole the flag exists to close).
+ * RATE_LIMIT_FAIL_CLOSED parsing is fail-closed too: only "1"
+ * is the documented on value and only empty/"off"/"disabled"/
+ * "false"/"0" (trimmed, case-insensitive) switch it off; any
+ * other non-empty value ("true", "on", "banana", a typo) is
+ * treated as ON, never as silently-off. Note the auth unlock
+ * route shares this limiter (bucket "auth"), so fail-closed
+ * with Redis unconfigured/down also refuses unlock attempts —
+ * provision and prove Redis before setting the flag.
  */
+
+/** Values (trimmed, lower-cased) that explicitly disable
+ * fail-closed. Anything else non-empty — "1" or unrecognised —
+ * fails closed; see the note above. */
+const FAIL_CLOSED_OFF_VALUES = new Set(["", "off", "disabled", "false", "0"]);
+
+export function rateLimitFailClosed(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (env.RATE_LIMIT_FAIL_CLOSED ?? "").trim().toLowerCase();
+  return !FAIL_CLOSED_OFF_VALUES.has(raw);
+}
+
 export async function checkRateLimitShared(
   req: Request,
   bucket: string,
@@ -288,7 +309,7 @@ export async function checkRateLimitShared(
   const now = opts.now ?? Date.now();
   const cfg = redisConfig(env);
   if (!cfg) {
-    if (env.RATE_LIMIT_FAIL_CLOSED === "1") {
+    if (rateLimitFailClosed(env)) {
       return {
         allowed: false, limit: rule.limit, remaining: 0,
         retryAfterSeconds: 60, scope: "global", mode: "unconfigured",
@@ -331,7 +352,7 @@ export async function checkRateLimitShared(
       mode: "shared",
     };
   } catch {
-    if (env.RATE_LIMIT_FAIL_CLOSED === "1") {
+    if (rateLimitFailClosed(env)) {
       return {
         allowed: false, limit: rule.limit, remaining: 0,
         retryAfterSeconds: 60, scope: "global", mode: "shared",

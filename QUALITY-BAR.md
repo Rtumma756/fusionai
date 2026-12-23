@@ -255,8 +255,12 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     `FUSIONAI_SESSION_SECRET` ≥32) makes all 7 spend routes require
     an HMAC-SHA256-signed 12h httpOnly SameSite=Lax session cookie
     (Secure in production) BEFORE the limiter/model; required-but-
-    misconfigured fails closed 503, no/invalid/expired/tampered
-    cookie is 401 in each route family's error shape. `/api/auth`
+    misconfigured fails closed 503 (incl. an unrecognised
+    `FUSIONAI_AUTH_MODE` value — only `required` enables, only
+    empty/off/disabled/false/0 disable; fix round), no/invalid/
+    expired/tampered cookie is 401 in each route family's error
+    shape. Session HMAC binds a fingerprint of the access code,
+    so rotating code OR secret revokes outstanding sessions. `/api/auth`
     GET/POST/DELETE (same-origin, 1 KB cap, `auth` bucket 5/min/IP +
     1,000/day shared ceiling, generic 401, no secrets returned);
     `/app` unlock notice renders only when required+unauthenticated
@@ -266,7 +270,10 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     provisioning is still owed before any paid tier (packet lists
     exact approvals). Spend-cap hole fixed:
     `RATE_LIMIT_FAIL_CLOSED=1` now also refuses 429-global when
-    Redis is unconfigured/partial, not only when erroring; default
+    Redis is unconfigured/partial, not only when erroring (any
+    unrecognised non-empty value counts as on; only
+    empty/off/disabled/false/0 disable — and fail-closed also
+    locks the auth unlock route, packet step 4); default
     fail-open unchanged and still not a guaranteed spend cap.
     Default off = zero behaviour change for the free demo, proven
     live in `tests/auth-spendcap.spec.ts`. Real-phone unlock is

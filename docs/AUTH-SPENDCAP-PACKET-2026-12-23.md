@@ -13,10 +13,19 @@ flags below with Rakesh's approval.
    `FUSIONAI_ACCESS_CODE` (≥12 chars) and
    `FUSIONAI_SESSION_SECRET` (≥32 chars) are required. Required
    but missing/short = **fail closed**: spend routes return 503
-   `auth_not_configured` instead of running open. Unlock exchanges
-   the code for an HMAC-SHA256-signed, 12h-expiring session cookie
-   (`fusionai_access`, httpOnly, SameSite=Lax, Secure in
-   production, timing-safe compares, WebCrypto).
+   `auth_not_configured` instead of running open. Flag parsing is
+   fail-closed too (fix round): only `required` enables and only
+   empty/`off`/`disabled`/`false`/`0` disable (trimmed,
+   case-insensitive) — any other non-empty value (`on`, `true`,
+   `1`, a typo) is `misconfigured` and also 503s, never silently
+   open. Unlock exchanges the code for an HMAC-SHA256-signed,
+   12h-expiring session cookie (`fusionai_access`, httpOnly,
+   SameSite=Lax, Secure in production, timing-safe compares,
+   WebCrypto). The signed message includes a SHA-256 fingerprint
+   of the access code, so **rotating the code OR the session
+   secret revokes every outstanding session** immediately (fix
+   round; previously code rotation alone left sessions valid
+   until expiry).
    **Honest scope: this is a shared access code, NOT per-user
    auth.** No accounts, no user database, no identity, per-person
    quotas, revocation, or audit — rotating the code/secret is the
@@ -40,9 +49,17 @@ flags below with Rakesh's approval.
    was never provisioned it silently fail-opened to per-instance
    counting. Now fail-closed + unconfigured (including partial
    config, e.g. URL without token) refuses 429 `scope:"global"`,
-   `mode:"unconfigured"`. Default (flag unset) keeps the documented
-   fail-open for the free demo — still **not a guaranteed spend
-   cap** and copy must keep saying so.
+   `mode:"unconfigured"`. Parsing is fail-closed too (fix round):
+   only `1` is the documented on value and only
+   empty/`off`/`disabled`/`false`/`0` switch it off — any other
+   non-empty value (`true`, `on`, a typo) is treated as ON.
+   Default (flag unset) keeps the documented fail-open for the
+   free demo — still **not a guaranteed spend cap** and copy must
+   keep saying so. **Note: the auth unlock route shares this
+   limiter (bucket `auth`), so fail-closed with Redis
+   unconfigured/down also refuses unlock attempts (429) — nobody
+   can newly unlock until Redis is back; provision and prove
+   Redis before setting the flag (step 4).**
 5. **UI** — `components/AccessGate.tsx` on `/app` only: renders
    nothing unless status is required + unauthenticated (free-demo
    copy/experience unchanged when off). Premium card, one labelled
@@ -79,8 +96,11 @@ In order; each is a separate approval gate:
 4. **Fail-closed spend cap:** set `RATE_LIMIT_FAIL_CLOSED=1`
    (Preview first, then Production) **only after** step 3 is
    proven — with the Dec 23 fix, setting it before Redis exists
-   refuses all spend routes (by design). Accept the trade-off: a
-   Redis outage then pauses the app instead of fail-opening.
+   refuses all spend routes (by design) **and locks the auth
+   unlock route too** (`POST /api/auth` is rate-limited through
+   the same limiter), so nobody can newly unlock while Redis is
+   unconfigured/down. Accept the trade-off: a Redis outage then
+   pauses the app, unlock included, instead of fail-opening.
 5. **Provider budget caps:** before any card/paid tier, set
    budget alerts/caps on every provider key (Gemini, Groq,
    OpenRouter, and any cascade provider ever keyed). The limiter
@@ -98,7 +118,8 @@ In order; each is a separate approval gate:
 ## Residuals / honest limits
 
 - Shared code = shared identity: anyone with the code can spend
-  within the limiter ceilings; a leaked code needs rotation.
+  within the limiter ceilings; a leaked code needs rotation
+  (rotation now revokes outstanding sessions immediately).
 - Limiter ceilings bound requests, not provider dollars; fail-open
   default remains until approval step 4.
 - No per-user anything: no quotas, revocation, audit, or recovery.
