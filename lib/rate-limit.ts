@@ -49,6 +49,10 @@ export const RATE_LIMITS: Record<string, RateLimitRule> = {
   // spend scarce free quota (Gotenberg / Adobe monthly cap).
   convert: { limit: 10, windowMs: 60_000 },
   "parse-pdf": { limit: 10, windowMs: 60_000 },
+  // Access-code attempts (lib/auth-gate.ts): tight per-IP bound so
+  // the shared code cannot be brute-forced at speed. Only reachable
+  // when FUSIONAI_AUTH_MODE=required; harmless when the gate is off.
+  auth: { limit: 5, windowMs: 60_000 },
 };
 
 /** Back-compat alias (Genie slice name). */
@@ -62,14 +66,16 @@ export interface RateLimitResult {
   retryAfterSeconds: number;
   /** Which counter refused: one visitor, or the daily ceiling. */
   scope?: "ip" | "global";
-  /** Where the count lived for this check. */
-  mode?: "shared" | "per-instance";
+  /** Where the count lived for this check. "unconfigured" = no
+   * shared store exists and fail-closed refused without counting. */
+  mode?: "shared" | "per-instance" | "unconfigured";
 }
 
 /** Global daily ceilings per route, enforced only in shared mode.
  * Sized to protect free-tier quota (and to stay far inside the
  * Upstash free plan's 500k commands/month: one EVAL per request,
- * sum of ceilings 7,400/day) while staying far above demo use. */
+ * sum of ceilings 8,400/day incl. auth) while staying far above
+ * demo use. */
 export const DAILY_CAPS: Record<string, number> = {
   "genie-live-token": 1000,
   "genie-ask": 1000,
@@ -78,6 +84,10 @@ export const DAILY_CAPS: Record<string, number> = {
   edit: 1000,
   convert: 200,
   "parse-pdf": 200,
+  // Global unlock attempts/day; sized so a distributed guessing
+  // burst hits the ceiling long before the code space matters,
+  // while normal unlocks (one per person per 12h) never approach it.
+  auth: 1000,
 };
 
 /** bucket:ip -> request timestamps inside the window. Kept on
@@ -262,7 +272,11 @@ return {1, 0, 'ok', limit - count - 1}
  * This is exactly why the limiter must never be called a
  * guaranteed spend cap. Before any card/paid tier, set
  * RATE_LIMIT_FAIL_CLOSED=1 (design doc recommendation): then a
- * Redis failure refuses with 429 instead of falling back.
+ * Redis failure refuses with 429 instead of falling back, AND a
+ * missing Redis configuration refuses too (Dec 23, 2026 fix —
+ * previously fail-closed only covered configured-but-erroring
+ * Redis, so forgetting to provision it silently fail-opened,
+ * exactly the paid-tier hole the flag exists to close).
  */
 export async function checkRateLimitShared(
   req: Request,
@@ -274,6 +288,12 @@ export async function checkRateLimitShared(
   const now = opts.now ?? Date.now();
   const cfg = redisConfig(env);
   if (!cfg) {
+    if (env.RATE_LIMIT_FAIL_CLOSED === "1") {
+      return {
+        allowed: false, limit: rule.limit, remaining: 0,
+        retryAfterSeconds: 60, scope: "global", mode: "unconfigured",
+      };
+    }
     return { ...checkRateLimit(req, bucket, rule, now), scope: "ip", mode: "per-instance" };
   }
   const dailyCap = opts.dailyCap ?? DAILY_CAPS[bucket] ?? 1000;

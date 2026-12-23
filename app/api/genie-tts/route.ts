@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
+import { checkAccessGate } from "@/lib/auth-gate";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -58,6 +59,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   // exposure as the other Genie routes.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "code");
+  // Access-code gate (flag-off by default; see lib/auth-gate.ts):
+  // when required, refuse before the limiter and any model spend.
+  const gate = await checkAccessGate(req);
+  if (!gate.ok) return guardResponse(gate, "code");
   const limit = await checkRateLimitShared(req, "genie-tts");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {

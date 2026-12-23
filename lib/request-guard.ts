@@ -41,6 +41,8 @@ export const BODY_LIMITS = {
   "genie-tts": 32_000,
   // Just { model }.
   "genie-live-token": 4_096,
+  // Just { code }.
+  auth: 1_024,
 } as const;
 
 /** Multipart routes accept a ≤4 MB file; cap the whole declared body

@@ -6,10 +6,11 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 21, 2026 (audit/fix slice on Preview only, NOT
-promoted: Beta labels, safe CSP subset + DENY framing + COOP,
-44px touch targets, focus-visible — see item 13 under Genie and
-`docs/QA-REPORT-2026-12-21-audit.md`).
+Last updated: Dec 23, 2026 (auth + spend-cap hardening on branch
+`fusionai-auth-spendcap-20261223`, flag-off, NOT promoted, nothing
+provisioned — see item 14 under Genie and
+`docs/AUTH-SPENDCAP-PACKET-2026-12-23.md`). Previous: Dec 21, 2026
+audit/fix slice (item 13, `docs/QA-REPORT-2026-12-21-audit.md`).
 Production state: the Dec 19–20 slices (per-IP + shared Upstash
 limiter with `rl:<env>:` namespacing, request guards, iOS
 push-to-talk) ARE promoted to production (namespace limiter
@@ -248,9 +249,38 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     auth, fail-open limiter is not a guaranteed spend cap, real
     iPhone mic **[phone test]** unclaimed.
 
+14. **Access-code gate + spend-cap fail-closed fix (Dec 23, 2026
+    slice, branch only — flag-off, NOT promoted, no envs set).**
+    `FUSIONAI_AUTH_MODE=required` (+ `FUSIONAI_ACCESS_CODE` ≥12,
+    `FUSIONAI_SESSION_SECRET` ≥32) makes all 7 spend routes require
+    an HMAC-SHA256-signed 12h httpOnly SameSite=Lax session cookie
+    (Secure in production) BEFORE the limiter/model; required-but-
+    misconfigured fails closed 503, no/invalid/expired/tampered
+    cookie is 401 in each route family's error shape. `/api/auth`
+    GET/POST/DELETE (same-origin, 1 KB cap, `auth` bucket 5/min/IP +
+    1,000/day shared ceiling, generic 401, no secrets returned);
+    `/app` unlock notice renders only when required+unauthenticated
+    (P2 pattern, 44px+, 390px, honest "shared access code, not an
+    account" copy). **This is a shared code, NOT per-user auth** —
+    no accounts/identity/quotas/revocation; real per-user auth
+    provisioning is still owed before any paid tier (packet lists
+    exact approvals). Spend-cap hole fixed:
+    `RATE_LIMIT_FAIL_CLOSED=1` now also refuses 429-global when
+    Redis is unconfigured/partial, not only when erroring; default
+    fail-open unchanged and still not a guaranteed spend cap.
+    Default off = zero behaviour change for the free demo, proven
+    live in `tests/auth-spendcap.spec.ts`. Real-phone unlock is
+    **[phone test]**.
+
 ## Known risk — not a good aspect (do not hide it)
 
-- **FusionAI is still EXPOSED: no auth.** Cost is $0 today because
+- **FusionAI is still EXPOSED in production: no auth enabled.**
+  Dec 23, 2026: a flag-off shared access-code gate + fail-closed
+  spend-cap fix exist on branch `fusionai-auth-spendcap-20261223`
+  (item 14) but are NOT promoted and NO env vars are set, so
+  production remains exactly as exposed as before until Rakesh
+  approves the packet's provisioning steps. The gate is a shared
+  code, not per-user auth. Cost is $0 today because
   only free tiers are wired and no card is linked. The Dec 19 slice
   bounds bursts on the Genie routes with an in-memory per-IP limiter
   (item 10 above), but that state is per server instance, resets on

@@ -9,6 +9,7 @@ import { estimateTokens } from "@/lib/docs/tokens";
 import { MAX_SECTION_CHARS } from "@/lib/docs/sectioning";
 import { EDIT_SYSTEM_PROMPT, buildEditPrompt } from "@/lib/docs/edit-prompt";
 import { checkRateLimitShared, rateLimitResponse } from "@/lib/rate-limit";
+import { checkAccessGate } from "@/lib/auth-gate";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -56,6 +57,10 @@ export async function POST(req: Request) {
   // 429 before any provider/quota spend. Normal use is far below this.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "sentence");
+  // Access-code gate (flag-off by default; see lib/auth-gate.ts):
+  // when required, refuse before the limiter and any model spend.
+  const gate = await checkAccessGate(req);
+  if (!gate.ok) return guardResponse(gate, "sentence");
   const limit = await checkRateLimitShared(req, "edit");
   if (!limit.allowed) return rateLimitResponse(limit);
 

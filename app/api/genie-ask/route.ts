@@ -3,6 +3,7 @@ import { generateText } from "ai";
 import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
 import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
+import { checkAccessGate } from "@/lib/auth-gate";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -78,6 +79,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   // 429 before any model call. Normal Talk use is far below this.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "sentence");
+  // Access-code gate (flag-off by default; see lib/auth-gate.ts):
+  // when required, refuse before the limiter and any model spend.
+  const gate = await checkAccessGate(req);
+  if (!gate.ok) return guardResponse(gate, "sentence");
   const limit = await checkRateLimitShared(req, "genie-ask");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {

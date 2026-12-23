@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import AccessGate from "@/components/AccessGate";
 import ChatPlayground from "@/components/ChatPlayground";
 import DocsStudio from "@/components/DocsStudio";
 import Genie from "@/components/Genie";
@@ -159,6 +160,7 @@ export default function Home() {
           )}
         </div>
       </header>
+      <AccessGate />
 
       {!started ? (
         <>

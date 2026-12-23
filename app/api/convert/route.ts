@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkRateLimitShared, rateLimitResponse } from "@/lib/rate-limit";
+import { checkAccessGate } from "@/lib/auth-gate";
 import { guardMultipartRequest, guardResponse } from "@/lib/request-guard";
 
 export const maxDuration = 60;
@@ -19,6 +20,10 @@ export async function POST(req: Request) {
   // 429 before any provider/quota spend. Normal use is far below this.
   const guardFailure = guardMultipartRequest(req);
   if (guardFailure) return guardResponse(guardFailure, "sentence");
+  // Access-code gate (flag-off by default; see lib/auth-gate.ts):
+  // when required, refuse before the limiter and any model spend.
+  const gate = await checkAccessGate(req);
+  if (!gate.ok) return guardResponse(gate, "sentence");
   const limit = await checkRateLimitShared(req, "convert");
   if (!limit.allowed) return rateLimitResponse(limit);
 

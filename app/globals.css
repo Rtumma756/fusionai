@@ -2064,3 +2064,86 @@ textarea:focus-visible,
 .example-prompt {
   min-height: 44px;
 }
+
+/* Access-code gate notice (Dec 23, 2026): renders only when the
+   server requires a code and this browser is locked; gate-off demo
+   never sees it. P2 login pattern: one field, one heavy CTA, inline
+   error. Calm premium card, 44px targets, fits 390px. */
+.access-gate {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 20px;
+}
+.access-gate-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 28px 24px;
+  box-shadow: 0 18px 44px rgba(16, 24, 40, 0.14);
+}
+.access-gate-eyebrow {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.access-gate-title {
+  margin: 0 0 8px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+.access-gate-note {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 15px;
+}
+.access-gate-form {
+  display: grid;
+  gap: 10px;
+}
+.access-gate-label {
+  font-weight: 600;
+  font-size: 14px;
+}
+.access-gate-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.access-gate-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--error-bg);
+  border: 1px solid var(--error-border);
+  color: var(--error-text);
+  font-size: 14px;
+}
+.access-gate-button {
+  min-height: 52px;
+  padding: 14px 24px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 16px;
+}
+.access-gate-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+@media (max-width: 480px) {
+  .access-gate-card {
+    padding: 22px 18px;
+    border-radius: 16px;
+  }
+}

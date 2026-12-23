@@ -4,6 +4,7 @@ import {
   rateLimitBody,
   sharedLimiterConfigured,
 } from "@/lib/rate-limit";
+import { checkAccessGate } from "@/lib/auth-gate";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -69,6 +70,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   // client already falls back to browser voice on it.
   const originFailure = checkSameOrigin(req);
   if (originFailure) return guardResponse(originFailure, "code");
+  // Access-code gate (flag-off by default; see lib/auth-gate.ts):
+  // when required, refuse before the limiter and any model spend.
+  const gate = await checkAccessGate(req);
+  if (!gate.ok) return guardResponse(gate, "code");
   const limit = await checkRateLimitShared(req, "genie-live-token");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {
