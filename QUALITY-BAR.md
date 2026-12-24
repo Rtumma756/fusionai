@@ -6,10 +6,14 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 23, 2026 (auth + spend-cap hardening on branch
-`fusionai-auth-spendcap-20261223`, flag-off, NOT promoted, nothing
-provisioned — see item 14 under Genie and
-`docs/AUTH-SPENDCAP-PACKET-2026-12-23.md`). Previous: Dec 21, 2026
+Last updated: Dec 24, 2026 (limiter refusal copy + failure logging
+on branch `fusionai-limiter-copy-logging-20261224`, Preview-first,
+NOT promoted — see item 15 and
+`docs/FAIL-CLOSED-REDIS-PROOF-2026-12-24.md`). Previous: Dec 23, 2026
+auth + spend-cap hardening, since promoted flag-off to production
+(main @ f53c7a6) with the gate + fail-closed envs set on Preview
+only; Production fail-closed is NOT enabled (item 14). Before that:
+Dec 21, 2026
 audit/fix slice (item 13, `docs/QA-REPORT-2026-12-21-audit.md`).
 Production state: the Dec 19–20 slices (per-IP + shared Upstash
 limiter with `rl:<env>:` namespacing, request guards, iOS
@@ -250,7 +254,8 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     iPhone mic **[phone test]** unclaimed.
 
 14. **Access-code gate + spend-cap fail-closed fix (Dec 23, 2026
-    slice, branch only — flag-off, NOT promoted, no envs set).**
+    slice, promoted flag-off to production Dec 23, main @ f53c7a6;
+    gate envs Preview-only, Production gate off).**
     `FUSIONAI_AUTH_MODE=required` (+ `FUSIONAI_ACCESS_CODE` ≥12,
     `FUSIONAI_SESSION_SECRET` ≥32) makes all 7 spend routes require
     an HMAC-SHA256-signed 12h httpOnly SameSite=Lax session cookie
@@ -277,16 +282,39 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     fail-open unchanged and still not a guaranteed spend cap.
     Default off = zero behaviour change for the free demo, proven
     live in `tests/auth-spendcap.spec.ts`. Real-phone unlock is
-    **[phone test]**.
+    **[phone test]**. Dec 24, 2026: `RATE_LIMIT_FAIL_CLOSED=1` was
+    set on Preview only and Preview redeployed; the live wrong-code
+    probe that would prove real Upstash EVAL under fail-closed did
+    not complete (request/approval timeout, twice), so Production
+    fail-closed remains NOT enabled pending that proof + item 15.
+
+15. **Limiter refusal copy + failure logging (Dec 24, 2026 slice,
+    Preview-first, NOT promoted).** A fail-closed refusal because
+    Redis is unconfigured/erroring now carries refusal reason
+    `limiter_unavailable`: sentence routes say "temporarily
+    paused — please retry shortly" (never the daily-ceiling
+    "allowance used up, try tomorrow" copy, which is kept only for
+    a real daily ceiling) and Genie routes report
+    `reason:"limiter_unavailable"` (not `daily_limit`); per-IP
+    refusals keep `too_many_requests`. Every shared-limiter
+    failure (Redis error, or fail-closed unconfigured) emits one
+    structured log line (`fusionai_rate_limit_unavailable`:
+    bucket, namespace, kind, error class/status, fail-closed
+    decision — never URL, token, IP, or error message), so
+    fail-open masking is diagnosable from server logs. Covered by
+    `tests/limiter-copy-logging.spec.ts`.
 
 ## Known risk — not a good aspect (do not hide it)
 
 - **FusionAI is still EXPOSED in production: no auth enabled.**
-  Dec 23, 2026: a flag-off shared access-code gate + fail-closed
-  spend-cap fix exist on branch `fusionai-auth-spendcap-20261223`
-  (item 14) but are NOT promoted and NO env vars are set, so
-  production remains exactly as exposed as before until Rakesh
-  approves the packet's provisioning steps. The gate is a shared
+  Dec 23, 2026: the shared access-code gate + fail-closed spend-cap
+  fix (item 14) were promoted flag-off to production (main @
+  f53c7a6); the gate envs and (Dec 24) `RATE_LIMIT_FAIL_CLOSED=1`
+  are set on Preview only, Production fail-closed is NOT enabled,
+  and the live Preview EVAL proof under fail-closed is still open
+  (probe timeouts), so production remains the open free demo with
+  fail-open limiting until Rakesh approves the packet's
+  provisioning steps. The gate is a shared
   code, not per-user auth. Cost is $0 today because
   only free tiers are wired and no card is linked. The Dec 19 slice
   bounds bursts on the Genie routes with an in-memory per-IP limiter

@@ -69,6 +69,11 @@ export interface RateLimitResult {
   /** Where the count lived for this check. "unconfigured" = no
    * shared store exists and fail-closed refused without counting. */
   mode?: "shared" | "per-instance" | "unconfigured";
+  /** Why a request was refused. "limiter_unavailable" is a
+   * fail-closed refusal because the shared store is unconfigured
+   * or erroring — NOT the daily ceiling, and copy must not claim
+   * the allowance is used up (Dec 24, 2026 finding). */
+  refusalReason?: "too_many_requests" | "daily_limit" | "limiter_unavailable";
 }
 
 /** Global daily ceilings per route, enforced only in shared mode.
@@ -147,7 +152,7 @@ export function checkRateLimit(
       1,
       Math.ceil((stamps[0] + rule.windowMs - now) / 1000),
     );
-    return { allowed: false, limit: rule.limit, remaining: 0, retryAfterSeconds };
+    return { allowed: false, limit: rule.limit, remaining: 0, retryAfterSeconds, refusalReason: "too_many_requests" };
   }
   stamps.push(now);
   store.set(key, stamps);
@@ -168,6 +173,34 @@ export interface SharedLimiterOptions {
   now?: number;
   rule?: RateLimitRule;
   dailyCap?: number;
+  /** Test seam for the structured limiter-failure log line. */
+  logger?: (line: string) => void;
+}
+
+/**
+ * One structured log line when the shared limiter cannot count
+ * (Dec 24, 2026 finding: the silent catch left fail-open masking
+ * and fail-closed refusals with no server-side trace). Bucket,
+ * namespace, failure kind, error class/status and the fail-closed
+ * decision only — NEVER the Redis URL, token, client IP, or the
+ * error message (which can embed the URL).
+ */
+function logLimiterFailure(
+  opts: SharedLimiterOptions,
+  fields: {
+    bucket: string;
+    namespace: string;
+    kind: "unconfigured" | "redis_error";
+    failClosed: boolean;
+    errorClass?: string;
+    status?: number;
+  },
+): void {
+  const line = JSON.stringify({
+    event: "fusionai_rate_limit_unavailable",
+    ...fields,
+  });
+  (opts.logger ?? ((l: string) => console.error(l)))(line);
 }
 
 function redisConfig(env: Record<string, string | undefined>) {
@@ -310,9 +343,14 @@ export async function checkRateLimitShared(
   const cfg = redisConfig(env);
   if (!cfg) {
     if (rateLimitFailClosed(env)) {
+      logLimiterFailure(opts, {
+        bucket, namespace: rateLimitNamespace(env),
+        kind: "unconfigured", failClosed: true,
+      });
       return {
         allowed: false, limit: rule.limit, remaining: 0,
         retryAfterSeconds: 60, scope: "global", mode: "unconfigured",
+        refusalReason: "limiter_unavailable",
       };
     }
     return { ...checkRateLimit(req, bucket, rule, now), scope: "ip", mode: "per-instance" };
@@ -339,7 +377,11 @@ export async function checkRateLimitShared(
       ]),
       signal: AbortSignal.timeout(800),
     });
-    if (!res.ok) throw new Error(`redis ${res.status}`);
+    if (!res.ok) {
+      const err = new Error("redis http error") as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
     const data = (await res.json()) as { result?: unknown; error?: string };
     if (data.error || !Array.isArray(data.result)) throw new Error("redis bad reply");
     const [allowed, retry, scope, remaining] = data.result as [number, number, string, number];
@@ -350,12 +392,30 @@ export async function checkRateLimitShared(
       retryAfterSeconds: allowed === 1 ? 0 : Math.max(1, Number(retry) || 1),
       scope: scope === "global" ? "global" : "ip",
       mode: "shared",
+      ...(allowed === 1
+        ? {}
+        : {
+            refusalReason: (scope === "global"
+              ? "daily_limit"
+              : "too_many_requests") as RateLimitResult["refusalReason"],
+          }),
     };
-  } catch {
-    if (rateLimitFailClosed(env)) {
+  } catch (err) {
+    const failClosed = rateLimitFailClosed(env);
+    const status = (err as { status?: unknown })?.status;
+    logLimiterFailure(opts, {
+      bucket, namespace: ns, kind: "redis_error", failClosed,
+      errorClass:
+        err instanceof Error && /^[A-Za-z]+$/.test(err.name)
+          ? err.name
+          : "UnknownError",
+      ...(typeof status === "number" ? { status } : {}),
+    });
+    if (failClosed) {
       return {
         allowed: false, limit: rule.limit, remaining: 0,
         retryAfterSeconds: 60, scope: "global", mode: "shared",
+        refusalReason: "limiter_unavailable",
       };
     }
     return { ...checkRateLimit(req, bucket, rule, now), scope: "ip", mode: "per-instance" };
@@ -371,7 +431,7 @@ export function rateLimitBody(result: RateLimitResult): {
 } {
   return {
     error: "rate_limited",
-    reason: result.scope === "global" ? "daily_limit" : "too_many_requests",
+    reason: result.refusalReason ?? (result.scope === "global" ? "daily_limit" : "too_many_requests"),
     retryAfterSeconds: result.retryAfterSeconds,
     scope: result.scope ?? "ip",
   };
@@ -386,9 +446,11 @@ export function rateLimitResponse(result: RateLimitResult): Response {
   return new Response(
     JSON.stringify({
       error:
-        result.scope === "global"
-          ? "Today's free-tier fair-use allowance for this feature is used up — please try again tomorrow."
-          : `Too many requests — wait ${result.retryAfterSeconds}s and retry.`,
+        result.refusalReason === "limiter_unavailable"
+          ? "This feature is temporarily paused — please retry shortly."
+          : result.scope === "global"
+            ? "Today's free-tier fair-use allowance for this feature is used up — please try again tomorrow."
+            : `Too many requests — wait ${result.retryAfterSeconds}s and retry.`,
       reason: "rate_limited",
       scope: result.scope ?? "ip",
       retryAfterSeconds: result.retryAfterSeconds,
