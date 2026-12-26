@@ -64,7 +64,7 @@ test("gate off by default: allows with no cookie and with a garbage cookie", asy
   ]) {
     expect(authConfig(env).mode).toBe("off");
     const open = await checkAccessGate(req(), env, NOW);
-    expect(open).toEqual({ ok: true, mode: "off", authenticated: false });
+    expect(open).toEqual({ ok: true, mode: "off", authenticated: false, userId: null });
     const garbage = await checkAccessGate(req(`${ACCESS_COOKIE_NAME}=junk`), env, NOW);
     expect(garbage.ok).toBe(true);
   }
@@ -159,7 +159,7 @@ test("session cookie: valid unlock passes; expired, tampered, wrong-secret refus
   const token = await createSessionToken(REQUIRED, NOW);
   expect(await verifySessionToken(token, REQUIRED, NOW)).toBe(true);
   const gate = await checkAccessGate(req(`${ACCESS_COOKIE_NAME}=${token}`), REQUIRED, NOW);
-  expect(gate).toEqual({ ok: true, mode: "required", authenticated: true });
+  expect(gate).toEqual({ ok: true, mode: "required", authenticated: true, userId: null });
 
   // Expired (past the 12h TTL).
   const later = NOW + (SESSION_TTL_SECONDS + 60) * 1000;

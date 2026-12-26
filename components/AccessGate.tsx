@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
  */
 type GateState =
   | { kind: "hidden" }
-  | { kind: "locked"; configured: boolean };
+  | { kind: "locked"; configured: boolean; personal: boolean };
 
 export default function AccessGate() {
   const [state, setState] = useState<GateState>({ kind: "hidden" });
@@ -31,13 +31,26 @@ export default function AccessGate() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data) return;
+        const quotaEnforced = data.quotaMode === "enforce";
         if (
           (data.mode === "required" && !data.authenticated) ||
-          data.mode === "misconfigured"
+          data.mode === "misconfigured" ||
+          // Quotas enforced but this browser only holds a shared
+          // session (no user label): spend routes refuse 403, so
+          // invite a personal-code unlock instead of hiding.
+          (quotaEnforced && data.authenticated && !data.userId) ||
+          data.quotaMode === "misconfigured"
         ) {
           // Misconfigured (incl. an unrecognised mode value) shows
           // the paused notice instead of hiding while routes 503.
-          setState({ kind: "locked", configured: data.configured !== false });
+          setState({
+            kind: "locked",
+            configured:
+              data.configured !== false &&
+              data.quotaMode !== "misconfigured" &&
+              data.quotaConfigured !== false,
+            personal: quotaEnforced,
+          });
         }
       })
       .catch(() => {
@@ -85,9 +98,9 @@ export default function AccessGate() {
         <p className="access-gate-eyebrow">Beta · Access code</p>
         <h2 className="access-gate-title">Enter your access code</h2>
         <p className="access-gate-note">
-          This FusionAI deployment is protected by a shared access code
-          (not an account — no sign-up, nothing stored about you).
-          Unlock once and this browser stays unlocked for 12 hours.
+          {state.personal
+            ? "This FusionAI deployment uses personal access codes with a daily allowance per person (not an account — no sign-up). Unlock with your personal code; this browser stays unlocked for 12 hours."
+            : "This FusionAI deployment is protected by a shared access code (not an account — no sign-up, nothing stored about you). Unlock once and this browser stays unlocked for 12 hours."}
         </p>
         {state.configured ? (
           <form

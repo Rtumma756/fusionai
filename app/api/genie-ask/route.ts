@@ -4,6 +4,7 @@ import { ApiKeyMissingError, resolveModel } from "@/lib/providers";
 import { CHAT_MODELS } from "@/lib/models";
 import { checkRateLimitShared, rateLimitBody } from "@/lib/rate-limit";
 import { checkAccessGate } from "@/lib/auth-gate";
+import { checkUserQuota, quotaResponse } from "@/lib/user-quota";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -83,6 +84,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   // when required, refuse before the limiter and any model spend.
   const gate = await checkAccessGate(req);
   if (!gate.ok) return guardResponse(gate, "sentence");
+  // Per-user daily quota (flag-off; lib/user-quota.ts): after
+  // identity, before the shared limiter/global ceiling.
+  const quota = await checkUserQuota("genie-ask", gate.userId);
+  if (!quota.ok) return quotaResponse(quota, "code");
   const limit = await checkRateLimitShared(req, "genie-ask");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {

@@ -6,6 +6,7 @@ import {
 } from "@/lib/providers";
 import { checkRateLimitShared, rateLimitResponse } from "@/lib/rate-limit";
 import { checkAccessGate } from "@/lib/auth-gate";
+import { checkUserQuota, quotaResponse } from "@/lib/user-quota";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -59,6 +60,10 @@ export async function POST(req: Request) {
   // when required, refuse before the limiter and any model spend.
   const gate = await checkAccessGate(req);
   if (!gate.ok) return guardResponse(gate, "sentence");
+  // Per-user daily quota (flag-off; lib/user-quota.ts): after
+  // identity, before the shared limiter/global ceiling.
+  const quota = await checkUserQuota("chat", gate.userId);
+  if (!quota.ok) return quotaResponse(quota, "sentence");
   const limit = await checkRateLimitShared(req, "chat");
   if (!limit.allowed) return rateLimitResponse(limit);
 

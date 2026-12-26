@@ -5,6 +5,7 @@ import {
   sharedLimiterConfigured,
 } from "@/lib/rate-limit";
 import { checkAccessGate } from "@/lib/auth-gate";
+import { checkUserQuota, quotaResponse } from "@/lib/user-quota";
 import {
   BODY_LIMITS,
   checkSameOrigin,
@@ -74,6 +75,10 @@ export async function POST(req: Request): Promise<NextResponse> {
   // when required, refuse before the limiter and any model spend.
   const gate = await checkAccessGate(req);
   if (!gate.ok) return guardResponse(gate, "code");
+  // Per-user daily quota (flag-off; lib/user-quota.ts): after
+  // identity, before the shared limiter/global ceiling.
+  const quota = await checkUserQuota("genie-live-token", gate.userId);
+  if (!quota.ok) return quotaResponse(quota, "code");
   const limit = await checkRateLimitShared(req, "genie-live-token");
   if (!limit.allowed) {
     return NextResponse.json(rateLimitBody(limit), {

@@ -6,10 +6,10 @@ never be lost to a new fix. Every item is covered by the regression suite
 suite is green. Items that can only be proven on the user's phone are
 marked **[phone test]** — they are never claimed verified from a desktop
 or CI run.
-Last updated: Dec 24, 2026 (limiter refusal copy + failure logging
-on branch `fusionai-limiter-copy-logging-20261224`, Preview-first,
-NOT promoted — see item 15 and
-`docs/FAIL-CLOSED-REDIS-PROOF-2026-12-24.md`). Previous: Dec 23, 2026
+Last updated: Dec 25, 2026 (per-user quotas + audit, flag-off,
+branch `fusionai-user-quota-20261225`, Preview only, NOT promoted
+— item 16, `docs/USER-QUOTA-DESIGN-2026-12-25.md`). Previous:
+Dec 24, 2026 (limiter refusal copy + failure logging, item 15). Previous: Dec 23, 2026
 auth + spend-cap hardening, since promoted flag-off to production
 (main @ f53c7a6) with the gate + fail-closed envs set on Preview
 only; Production fail-closed is NOT enabled (item 14). Before that:
@@ -303,6 +303,37 @@ live check: home HTTP 200, Genie markers in the shipped chunk,
     decision — never URL, token, IP, or error message), so
     fail-open masking is diagnosable from server logs. Covered by
     `tests/limiter-copy-logging.spec.ts`.
+
+16. **Per-user quotas + audit (Dec 25, 2026 slice, flag-off,
+    Preview only — NOT promoted, no production env change).**
+    Optional per-user access codes (`FUSIONAI_USER_CODES` JSON
+    label->code, labels `[a-z0-9_-]{1,32}`, codes >=12, unique,
+    != shared code, max 100; invalid = fail-closed) unlock a v2
+    signed session carrying the user label; rotating/removing one
+    user's code revokes only that user, shared v1 sessions
+    unchanged. `FUSIONAI_QUOTA_MODE=enforce` (only value that
+    enables; empty/off/disabled/false/0 = off default, anything
+    else 503 fail-closed) requires auth required+configured +
+    valid user codes, else 503 `quota_not_configured`; a shared
+    session under enforce is 403 `quota_identity_required`.
+    Per-user daily allowances (chat 300, edit/genie-ask/
+    genie-live-token 100, genie-tts 200, convert/parse-pdf 20;
+    `FUSIONAI_USER_DAILY_QUOTA` JSON override) counted atomically
+    in the same Redis/namespace as the limiter
+    (`quota:<env>:<bucket>:user:<label>:<UTC-day>`, refused
+    consumes nothing), checked after identity and before the
+    shared limiter; Redis down follows `RATE_LIMIT_FAIL_CLOSED`
+    (429 `quota_unavailable` vs per-instance fallback — allowance,
+    not a spend cap). 429 `user_quota_exceeded` scope=user +
+    Retry-After to UTC midnight. Audit: one structured
+    `fusionai_audit` log line per unlock/quota decision (label,
+    bucket, decision, limit/remaining — never codes/IPs/prompts);
+    log-retention only, no audit DB. Still NOT an account system
+    and not a substitute for real per-user auth before a paid
+    tier. Covered by `tests/user-quota.spec.ts`; design +
+    rollout/residuals in `docs/USER-QUOTA-DESIGN-2026-12-25.md`.
+    Preview enforce proof (synthetic codes env) and real-phone
+    unlock **[phone test]** still owed, separately approved.
 
 ## Known risk — not a good aspect (do not hide it)
 

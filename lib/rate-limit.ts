@@ -203,7 +203,9 @@ function logLimiterFailure(
   (opts.logger ?? ((l: string) => console.error(l)))(line);
 }
 
-function redisConfig(env: Record<string, string | undefined>) {
+/** Shared-store config (also used by lib/user-quota.ts so quotas
+ * count in the same Redis, same namespace, same fail-closed flag). */
+export function sharedRedisConfig(env: Record<string, string | undefined>) {
   const url = (env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL ?? "").trim();
   const token = (env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN ?? "").trim();
   return url && token ? { url: url.replace(/\/$/, ""), token } : null;
@@ -214,7 +216,7 @@ function redisConfig(env: Record<string, string | undefined>) {
 export function sharedLimiterConfigured(
   env: Record<string, string | undefined> = process.env,
 ): boolean {
-  return redisConfig(env) !== null;
+  return sharedRedisConfig(env) !== null;
 }
 
 /**
@@ -340,7 +342,7 @@ export async function checkRateLimitShared(
   const env = opts.env ?? process.env;
   const rule = opts.rule ?? RATE_LIMITS[bucket] ?? { limit: 15, windowMs: 60_000 };
   const now = opts.now ?? Date.now();
-  const cfg = redisConfig(env);
+  const cfg = sharedRedisConfig(env);
   if (!cfg) {
     if (rateLimitFailClosed(env)) {
       logLimiterFailure(opts, {

@@ -8,13 +8,16 @@
  * deployment is not an open spend endpoint while real per-user auth
  * is provisioned.
  *
- * Honest scope: this is a SHARED access code, NOT per-user auth.
- * There are no accounts, no user database, no per-person identity,
- * quotas, revocation, or audit trail — everyone with the code is
- * indistinguishable, and rotating the code (or the session secret)
- * is the only revocation. Real per-user auth provisioning is still
- * required before any paid tier (see
- * docs/AUTH-SPENDCAP-PACKET-2026-12-23.md).
+ * Honest scope: the shared code alone is NOT per-user auth — no
+ * accounts, no user database. Dec 25, 2026 slice adds OPTIONAL
+ * per-user codes (FUSIONAI_USER_CODES, see below) so a session can
+ * carry an operator-chosen user label for per-user quotas/audit
+ * (lib/user-quota.ts, flag-off by default). That is still not an
+ * account system: no sign-up, no password reset, no email identity;
+ * revocation is removing/rotating that user's code. Real per-user
+ * auth provisioning is still required before any paid tier (see
+ * docs/AUTH-SPENDCAP-PACKET-2026-12-23.md and
+ * docs/USER-QUOTA-DESIGN-2026-12-25.md).
  *
  * Fail-closed rule: mode=required with a missing/short access code
  * or session secret refuses API routes with 503 instead of silently
@@ -71,6 +74,57 @@ export function authConfig(env: AuthEnv = process.env): AuthConfig {
     accessCode.length >= MIN_ACCESS_CODE_LENGTH &&
     sessionSecret.length >= MIN_SESSION_SECRET_LENGTH;
   return { mode, configured, accessCode, sessionSecret };
+}
+
+/* ---------------- per-user codes (Dec 25, 2026) ---------------- */
+
+/** Operator-chosen user labels: opaque, URL/key-safe, never an
+ * email/name by guidance (they appear in audit logs + Redis keys). */
+export const USER_ID_RE = /^[a-z0-9_-]{1,32}$/;
+export const MAX_USER_CODES = 100;
+
+export interface UserCodesConfig {
+  /** True when FUSIONAI_USER_CODES is present and non-empty. */
+  present: boolean;
+  /** True when present and every entry is valid. */
+  valid: boolean;
+  users: Map<string, string>;
+}
+
+/**
+ * Parse FUSIONAI_USER_CODES: a JSON object mapping user label ->
+ * personal access code, e.g. {"alice":"...","bob":"..."}.
+ * Fail-closed validation: malformed JSON, a non-object, zero or
+ * >100 entries, a bad label, a code shorter than the shared-code
+ * minimum, duplicate codes, or a personal code equal to the shared
+ * code all make it invalid — callers refuse (503) rather than guess
+ * which identity a code belongs to. Absent/empty = not present,
+ * the pre-Dec-25 shared-code-only behaviour.
+ */
+export function userCodesConfig(env: AuthEnv = process.env): UserCodesConfig {
+  const raw = (env.FUSIONAI_USER_CODES ?? "").trim();
+  if (!raw) return { present: false, valid: false, users: new Map() };
+  const invalid: UserCodesConfig = { present: true, valid: false, users: new Map() };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return invalid;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return invalid;
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_USER_CODES) return invalid;
+  const shared = env.FUSIONAI_ACCESS_CODE ?? "";
+  const users = new Map<string, string>();
+  const seenCodes = new Set<string>();
+  for (const [userId, code] of entries) {
+    if (!USER_ID_RE.test(userId)) return invalid;
+    if (typeof code !== "string" || code.length < MIN_ACCESS_CODE_LENGTH) return invalid;
+    if (code === shared || seenCodes.has(code)) return invalid;
+    seenCodes.add(code);
+    users.set(userId, code);
+  }
+  return { present: true, valid: true, users };
 }
 
 /* ---------------- crypto helpers (WebCrypto) ---------------- */
@@ -148,32 +202,73 @@ async function codeFingerprint(accessCode: string): Promise<string> {
 export async function createSessionToken(
   env: AuthEnv = process.env,
   now: number = Date.now(),
+  userId?: string,
 ): Promise<string> {
   const { accessCode, sessionSecret } = authConfig(env);
   const exp = Math.floor(now / 1000) + SESSION_TTL_SECONDS;
   const nonce = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  if (userId) {
+    // v2: carries the user label; the signature binds the label AND
+    // a fingerprint of that user's personal code, so rotating or
+    // removing one user's code revokes only that user's sessions.
+    const code = userCodesConfig(env).users.get(userId);
+    if (!code) throw new Error("unknown userId for session token");
+    const payload = `v2.${exp}.${userId}.${nonce}`;
+    const signed = `${payload}.${await codeFingerprint(code)}`;
+    const sig = base64UrlEncode(await hmac(sessionSecret, signed));
+    return `${payload}.${sig}`;
+  }
   const payload = `v1.${exp}.${nonce}`;
   const signed = `${payload}.${await codeFingerprint(accessCode)}`;
   const sig = base64UrlEncode(await hmac(sessionSecret, signed));
   return `${payload}.${sig}`;
 }
 
+export interface SessionIdentity {
+  authenticated: boolean;
+  /** User label for a v2 (personal-code) session; null for shared. */
+  userId: string | null;
+}
+
+/** Verify a token and return whose session it is (v1 = shared). */
+export async function verifySessionIdentity(
+  token: string | null,
+  env: AuthEnv = process.env,
+  now: number = Date.now(),
+): Promise<SessionIdentity> {
+  const no: SessionIdentity = { authenticated: false, userId: null };
+  const { configured, accessCode, sessionSecret } = authConfig(env);
+  if (!configured || !token) return no;
+  const parts = token.split(".");
+  const exp = Number(parts[1]);
+  if (!Number.isSafeInteger(exp) || exp <= Math.floor(now / 1000)) return no;
+  if (parts[0] === "v1" && parts.length === 4) {
+    const presented = base64UrlDecode(parts[3]);
+    if (!presented) return no;
+    const signed = `${parts.slice(0, 3).join(".")}.${await codeFingerprint(accessCode)}`;
+    const ok = timingSafeEqualBytes(presented, await hmac(sessionSecret, signed));
+    return ok ? { authenticated: true, userId: null } : no;
+  }
+  if (parts[0] === "v2" && parts.length === 5) {
+    const userId = parts[2];
+    if (!USER_ID_RE.test(userId)) return no;
+    const code = userCodesConfig(env).users.get(userId);
+    if (!code) return no; // user removed/rotated: session revoked
+    const presented = base64UrlDecode(parts[4]);
+    if (!presented) return no;
+    const signed = `${parts.slice(0, 4).join(".")}.${await codeFingerprint(code)}`;
+    const ok = timingSafeEqualBytes(presented, await hmac(sessionSecret, signed));
+    return ok ? { authenticated: true, userId } : no;
+  }
+  return no;
+}
+
 export async function verifySessionToken(
-  token: string | null | undefined,
+  token: string | null,
   env: AuthEnv = process.env,
   now: number = Date.now(),
 ): Promise<boolean> {
-  const { configured, accessCode, sessionSecret } = authConfig(env);
-  if (!configured || !token) return false;
-  const parts = token.split(".");
-  if (parts.length !== 4 || parts[0] !== "v1") return false;
-  const exp = Number(parts[1]);
-  if (!Number.isSafeInteger(exp) || exp <= Math.floor(now / 1000)) return false;
-  const presented = base64UrlDecode(parts[3]);
-  if (!presented) return false;
-  const signed = `${parts.slice(0, 3).join(".")}.${await codeFingerprint(accessCode)}`;
-  const expected = await hmac(sessionSecret, signed);
-  return timingSafeEqualBytes(presented, expected);
+  return (await verifySessionIdentity(token, env, now)).authenticated;
 }
 
 /** Timing-safe access-code check. False unless fully configured. */
@@ -186,6 +281,35 @@ export async function verifyAccessCode(
     return false;
   }
   return timingSafeEqualString(candidate, accessCode);
+}
+
+export type AccessCodeIdentity =
+  | { kind: "user"; userId: string }
+  | { kind: "shared" };
+
+/**
+ * Which code was presented? Compares against EVERY configured code
+ * (shared + personal) with timing-safe compares and no early exit,
+ * so response timing does not reveal which entry matched. Returns
+ * null for no match / gate not configured / invalid user-codes
+ * config (callers 503 on the last case via userCodesConfig).
+ */
+export async function identifyAccessCode(
+  candidate: unknown,
+  env: AuthEnv = process.env,
+): Promise<AccessCodeIdentity | null> {
+  const { configured, accessCode } = authConfig(env);
+  if (!configured || typeof candidate !== "string" || candidate.length === 0) {
+    return null;
+  }
+  const codes = userCodesConfig(env);
+  if (codes.present && !codes.valid) return null;
+  let match: AccessCodeIdentity | null = null;
+  if (await timingSafeEqualString(candidate, accessCode)) match = { kind: "shared" };
+  for (const [userId, code] of codes.users) {
+    if (await timingSafeEqualString(candidate, code)) match = { kind: "user", userId };
+  }
+  return match;
 }
 
 /* ---------------- cookie ---------------- */
@@ -223,7 +347,7 @@ export function clearCookieHeader(env: AuthEnv = process.env): string {
 /* ---------------- gate check for API routes ---------------- */
 
 export type AccessGateResult =
-  | { ok: true; mode: AuthMode; authenticated: boolean }
+  | { ok: true; mode: AuthMode; authenticated: boolean; userId: string | null }
   | {
       ok: false;
       status: 401 | 503;
@@ -244,7 +368,7 @@ export async function checkAccessGate(
   now: number = Date.now(),
 ): Promise<AccessGateResult> {
   const { mode, configured } = authConfig(env);
-  if (mode === "off") return { ok: true, mode, authenticated: false };
+  if (mode === "off") return { ok: true, mode, authenticated: false, userId: null };
   if (!configured) {
     return {
       ok: false,
@@ -254,8 +378,8 @@ export async function checkAccessGate(
         "Access protection is switched on but not fully configured, so this feature is paused. Please try again later.",
     };
   }
-  const authenticated = await verifySessionToken(readAccessCookie(req), env, now);
-  if (!authenticated) {
+  const identity = await verifySessionIdentity(readAccessCookie(req), env, now);
+  if (!identity.authenticated) {
     return {
       ok: false,
       status: 401,
@@ -263,5 +387,5 @@ export async function checkAccessGate(
       message: "An access code is required to use this feature. Unlock it on the app page first.",
     };
   }
-  return { ok: true, mode, authenticated: true };
+  return { ok: true, mode, authenticated: true, userId: identity.userId };
 }
