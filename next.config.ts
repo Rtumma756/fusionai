@@ -6,10 +6,12 @@ const nextConfig: NextConfig = {
   // CSP is deliberately a safe subset only: frame-ancestors,
   // base-uri, object-src and form-action cannot break Next's
   // inline bootstrap, Genie Live websockets, BYOK direct-provider
-  // fetches or on-device WebLLM. A script-src/connect-src policy
-  // still needs its own nonce/hash + provider-allowlist design —
-  // 'unsafe-inline'/'unsafe-eval' theatre is not shipped.
-  // Tracked as a residual in QUALITY-BAR.
+  // fetches or on-device WebLLM. Dec 26, 2026: a full
+  // script-src/connect-src policy now ships REPORT-ONLY (below) so
+  // violations surface in the console without breaking BYOK/WebLLM/
+  // Genie; enforcing it still needs the nonce/hash + provider
+  // allowlist design and a violation-free soak. No report-uri:
+  // no collector endpoint exists (console-only, stated honestly).
   async headers() {
     return [
       {
@@ -24,6 +26,16 @@ const nextConfig: NextConfig = {
             key: "Content-Security-Policy",
             value:
               "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+          },
+          {
+            // Report-only staging of the full policy (Dec 26, 2026):
+            // connect-src https:/wss: covers BYOK direct-provider
+            // fetches + Genie Live websockets; blob:/data: cover
+            // WebLLM workers + generated media. Report-only never
+            // blocks — it is evidence-gathering, not protection.
+            key: "Content-Security-Policy-Report-Only",
+            value:
+              "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https: wss: blob: data:; worker-src 'self' blob:; base-uri 'self'; object-src 'none'; form-action 'self'",
           },
           // Isolate the browsing context group: no popup/OAuth flow
           // needs window.opener access to this app.

@@ -35,6 +35,12 @@ test("headers: CSP subset, DENY framing, COOP, no unsafe-inline theatre", async 
     // The subset must not pretend to be a script policy.
     expect(csp).not.toContain("unsafe-inline");
     expect(csp).not.toContain("unsafe-eval");
+    // Dec 26, 2026: full script/connect policy staged report-only.
+    const ro = h["content-security-policy-report-only"] ?? "";
+    expect(ro).toContain("default-src 'self'");
+    expect(ro).toContain("script-src 'self'");
+    expect(ro).toContain("connect-src 'self' https: wss:");
+    expect(ro).toContain("object-src 'none'");
     expect(h["x-content-type-options"]).toBe("nosniff");
     expect(h["permissions-policy"]).toContain("microphone=(self)");
   }

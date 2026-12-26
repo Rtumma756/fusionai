@@ -456,3 +456,14 @@ suite is green.**
   `/app` 200, Genie token route configured).
 - Phone-test items above are checked by him, on his phone, and only
   then marked verified.
+
+17. **CSP report-only staging (Dec 26, 2026, local only — NOT
+    promoted, quota enforce NOT enabled).** Full script-src/
+    connect-src policy ships as `Content-Security-Policy-Report-Only`
+    (connect https:/wss: for BYOK + Genie Live; blob:/data: for
+    WebLLM/media); enforced CSP remains the safe subset. Report-only
+    never blocks and has no collector (console-only, honest).
+    Enforcing needs nonce/hash + provider narrowing + violation-free
+    soak incl. real-phone [phone test]. Evidence: build green,
+    Playwright audit+quota 24/24, 390/1280 overflow 0.
+    `docs/CSP-REPORT-ONLY-2026-12-26.md`.
