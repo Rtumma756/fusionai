@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logCspReport, sanitiseCspReport } from "@/lib/csp-report";
+import { logCspReport, sanitiseCspReports } from "@/lib/csp-report";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { readJsonBody } from "@/lib/request-guard";
 
@@ -24,7 +24,8 @@ export async function POST(req: Request) {
   if (!limit.allowed) return NO_CONTENT();
   const read = await readJsonBody<unknown>(req, 8_192);
   if (!read.ok) return NO_CONTENT();
-  const report = sanitiseCspReport(read.body);
-  if (report) logCspReport(report);
+  // Legacy report-uri object or Reporting API array (capped in
+  // the sanitiser); each report is one sanitised log line.
+  for (const report of sanitiseCspReports(read.body)) logCspReport(report);
   return NO_CONTENT();
 }
