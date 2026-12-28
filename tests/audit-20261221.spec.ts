@@ -18,7 +18,7 @@ async function overflow(page: Page): Promise<number> {
   );
 }
 
-test("headers: CSP subset, DENY framing, COOP, no unsafe-inline theatre", async ({
+test("headers: CSP subset, DENY framing, COOP+CORP, no unsafe-inline theatre", async ({
   request,
 }) => {
   for (const path of ["/", "/app"]) {
@@ -27,6 +27,8 @@ test("headers: CSP subset, DENY framing, COOP, no unsafe-inline theatre", async 
     const h = res.headers();
     expect(h["x-frame-options"]).toBe("DENY");
     expect(h["cross-origin-opener-policy"]).toBe("same-origin");
+    // Dec 28, 2026: CORP same-origin pin (peer-app pattern).
+    expect(h["cross-origin-resource-policy"]).toBe("same-origin");
     const csp = h["content-security-policy"] ?? "";
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("base-uri 'self'");

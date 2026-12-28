@@ -41,6 +41,11 @@ const nextConfig: NextConfig = {
           // Isolate the browsing context group: no popup/OAuth flow
           // needs window.opener access to this app.
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+          // Dec 28, 2026: CORP same-origin, matching the peer apps.
+          // No cross-origin embedding use case exists (no og:image,
+          // no CORS API, assets are same-origin), so nothing
+          // legitimate loads this app's resources from another origin.
+          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
           // Don't leak full URLs (doc names never leave the
           // browser, but paths/queries shouldn't either).
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
