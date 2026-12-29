@@ -50,12 +50,24 @@ const nextConfig: NextConfig = {
           // browser, but paths/queries shouldn't either).
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           // Genie needs the microphone (same origin only); the
-          // app never uses camera, geolocation or payment APIs.
+          // app never uses camera, geolocation, payment, usb,
+          // bluetooth, serial, midi or display-capture APIs
+          // (Dec 28, 2026 r7: broadened to the peer-app set).
           {
             key: "Permissions-Policy",
-            value: "camera=(), geolocation=(), payment=(), microphone=(self)",
+            value:
+              "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), bluetooth=(), serial=(), midi=(), display-capture=()",
           },
         ],
+      },
+      {
+        // Dec 28, 2026 r7: no API response may be cached by a
+        // shared cache (auth/chat/convert/edit/genie/parse-pdf;
+        // csp-report is a log-only collector whose response is
+        // likewise uncacheable). No route sets a public/s-maxage
+        // Cache-Control, so nothing cacheable-by-design is lost.
+        source: "/api/:path*",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
       },
     ];
   },
