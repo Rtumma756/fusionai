@@ -101,14 +101,32 @@ export function splitIntoSections(
       out.push({ title: chunk.title, text });
       continue;
     }
-    const words = text.split(/\s+/);
-    for (let i = 0; i < words.length; i += FALLBACK_CHUNK_WORDS) {
-      const part = words.slice(i, i + FALLBACK_CHUNK_WORDS).join(" ");
-      out.push({
-        title: `${chunk.title} (part ${Math.floor(i / FALLBACK_CHUNK_WORDS) + 1})`,
-        text: part,
-      });
+    // Chunk by words AND chars: 1,500 long words (or one huge token)
+    // must never exceed MAX_SECTION_CHARS, the edit-call cap.
+    const parts: string[] = [];
+    let cur = "";
+    let curWords = 0;
+    const flushPart = () => { if (cur) { parts.push(cur); cur = ""; curWords = 0; } };
+    for (const word of text.split(/\s+/)) {
+      if (word.length > MAX_SECTION_CHARS) {
+        flushPart();
+        for (let i = 0; i < word.length; i += MAX_SECTION_CHARS) {
+          parts.push(word.slice(i, i + MAX_SECTION_CHARS));
+        }
+        continue;
+      }
+      const next = cur ? `${cur} ${word}` : word;
+      if (curWords >= FALLBACK_CHUNK_WORDS || next.length > MAX_SECTION_CHARS) {
+        flushPart();
+        cur = word; curWords = 1;
+      } else {
+        cur = next; curWords += 1;
+      }
     }
+    flushPart();
+    parts.forEach((part, i) => {
+      out.push({ title: `${chunk.title} (part ${i + 1})`, text: part });
+    });
   }
 
   if (out.length === 1) out[0] = { title: sourceLabel, text: out[0].text };
